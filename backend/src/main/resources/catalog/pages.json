@@ -155,7 +155,7 @@
     "description": "Dashboards and reports",
     "icon": "reporting",
     "pages": [
-      { "id": "dashboards", "title": "Dashboards", "description": "Operational dashboards", "route": "/reporting/dashboards", "status": "PLANNED" },
+      { "id": "dashboards", "title": "Dashboards", "description": "Inbound, outbound, inventory control and replenishment at a glance", "route": "/reporting/dashboards", "status": "AVAILABLE" },
       { "id": "reports", "title": "Reports", "description": "Standard reports and exports", "route": "/reporting/reports", "status": "PLANNED" }
     ]
   },

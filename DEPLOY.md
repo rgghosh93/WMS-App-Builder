@@ -110,6 +110,7 @@ the workspace plan. Change `plan:` in `render.yaml` to resize. Check render.com/
 | `WMS_BUILDER_WORKDIR` | builder | Where change requests' copies of the code are kept: the disk. |
 | `ANTHROPIC_API_KEY` | builder | The Claude API key. Secret. |
 | `WMS_BUILDER_GITHUB_TOKEN` | builder | A token that can read and write the repository's contents. Secret. |
+| `WMS_TIME_ZONE` | both | The warehouse's time zone, like `America/New_York`: when its days begin for the dashboards. Render's servers run on UTC, so set it. |
 | `PORT` | both | Set by Render. |
 
 ## Running the image yourself

@@ -1,0 +1,189 @@
+import { useId, useState } from 'react';
+import type { Chart, Point } from '../../api/dashboards';
+
+const NUMBER = new Intl.NumberFormat('en-US');
+
+export function formatNumber(value: number): string {
+  return NUMBER.format(value);
+}
+
+/** Round tick values for an axis up to {@code max}: 0 and two or three steps of 1, 2 or 5 times a power of ten. */
+export function ticks(max: number): number[] {
+  if (max <= 0) return [0, 1];
+  const rough = max / 3;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].map((m) => m * power).find((s) => s >= rough) ?? 10 * power;
+  const top = Math.ceil(max / step) * step;
+  const out: number[] = [];
+  for (let v = 0; v <= top + step / 2; v += step) out.push(Math.round(v));
+  return out;
+}
+
+/** A tooltip for the mark under the pointer, or the one focused from the keyboard. */
+function Tip({ point, unit, x, y }: { point: Point; unit: string; x: number; y: number }) {
+  return (
+    <div className="viz-tip" role="status" style={{ left: `${x}%`, top: `${y}%` }}>
+      <span className="viz-tip__label">{point.day ? longDay(point.day) : point.label}</span>
+      <span className="viz-tip__value">
+        {formatNumber(point.value)} {unit}
+      </span>
+    </div>
+  );
+}
+
+function longDay(day: string): string {
+  return new Date(`${day}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+/** The chart's values as a table, for screen readers and for reading exact figures. */
+function ChartTable({ chart }: { chart: Chart }) {
+  return (
+    <table className="table table--compact viz-table">
+      <caption className="visually-hidden">{chart.title}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{chart.kind === 'DAYS' ? 'Day' : 'What'}</th>
+          <th scope="col" className="num">
+            {chart.unit.charAt(0).toUpperCase() + chart.unit.slice(1)}
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {chart.points.map((p) => (
+          <tr key={p.day ?? p.label}>
+            <th scope="row">{p.day ? longDay(p.day) : p.label}</th>
+            <td className="num">{formatNumber(p.value)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** A chart in its card: title, the chart or its table, and the switch between them. */
+export function ChartCard({ chart }: { chart: Chart }) {
+  const [asTable, setAsTable] = useState(false);
+  const total = chart.points.reduce((sum, p) => sum + p.value, 0);
+  return (
+    <section className="dash-card viz" aria-label={chart.title}>
+      <header className="dash-card__head">
+        <h3>{chart.title}</h3>
+        <button type="button" className="link-button link-button--small" onClick={() => setAsTable((t) => !t)}>
+          {asTable ? 'Show chart' : 'Show table'}
+        </button>
+      </header>
+      {asTable ? (
+        <ChartTable chart={chart} />
+      ) : total === 0 ? (
+        <p className="muted viz-empty">Nothing in this period.</p>
+      ) : chart.kind === 'DAYS' ? (
+        <DayColumns chart={chart} />
+      ) : (
+        <RankedBars chart={chart} />
+      )}
+    </section>
+  );
+}
+
+const WIDTH = 560;
+const HEIGHT = 200;
+const PAD = { top: 12, right: 8, bottom: 26, left: 40 };
+
+/** A column per day, one hue; today is the last column. Hover or focus a day for its figure. */
+function DayColumns({ chart }: { chart: Chart }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const titleId = useId();
+  const max = Math.max(...chart.points.map((p) => p.value));
+  const axis = ticks(max);
+  const top = axis[axis.length - 1];
+  const plotW = WIDTH - PAD.left - PAD.right;
+  const plotH = HEIGHT - PAD.top - PAD.bottom;
+  const slot = plotW / chart.points.length;
+  const barW = Math.min(24, slot * 0.6);
+  const y = (v: number) => PAD.top + plotH - (v / top) * plotH;
+  const point = hover === null ? null : chart.points[hover];
+
+  return (
+    <div className="viz-plot" onMouseLeave={() => setHover(null)}>
+      <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-labelledby={titleId} className="viz-svg">
+        <title id={titleId}>
+          {chart.title}: {chart.points.map((p) => `${p.label} ${p.value}`).join(', ')}
+        </title>
+        {axis.map((t) => (
+          <g key={t}>
+            <line x1={PAD.left} x2={WIDTH - PAD.right} y1={y(t)} y2={y(t)} className={t === 0 ? 'viz-baseline' : 'viz-grid'} />
+            <text x={PAD.left - 6} y={y(t)} dy="0.32em" textAnchor="end" className="viz-axis">
+              {formatNumber(t)}
+            </text>
+          </g>
+        ))}
+        {chart.points.map((p, i) => {
+          const cx = PAD.left + slot * i + slot / 2;
+          const h = Math.max(0, y(0) - y(p.value));
+          const r = Math.min(4, h, barW / 2);
+          const x0 = cx - barW / 2;
+          const yTop = y(0) - h;
+          return (
+            <g key={p.day ?? p.label}>
+              {h > 0 && (
+                <path
+                  className={`viz-bar${hover === i ? ' viz-bar--hover' : ''}`}
+                  d={`M${x0},${y(0)} V${yTop + r} Q${x0},${yTop} ${x0 + r},${yTop} H${x0 + barW - r} Q${x0 + barW},${yTop} ${x0 + barW},${yTop + r} V${y(0)} Z`}
+                />
+              )}
+              {(i % 2 === chart.points.length % 2 || i === chart.points.length - 1) && (
+                <text x={cx} y={HEIGHT - 8} textAnchor="middle" className={`viz-axis${i === chart.points.length - 1 ? ' viz-axis--now' : ''}`}>
+                  {p.label}
+                </text>
+              )}
+              <rect
+                x={PAD.left + slot * i}
+                y={PAD.top}
+                width={slot}
+                height={plotH}
+                className="viz-hit"
+                tabIndex={0}
+                aria-label={`${p.day ? longDay(p.day) : p.label}: ${formatNumber(p.value)} ${chart.unit}`}
+                onMouseEnter={() => setHover(i)}
+                onFocus={() => setHover(i)}
+                onBlur={() => setHover(null)}
+              />
+            </g>
+          );
+        })}
+      </svg>
+      {point && hover !== null && (
+        <Tip
+          point={point}
+          unit={chart.unit}
+          x={((PAD.left + slot * hover + slot / 2) / WIDTH) * 100}
+          y={(y(point.value) / HEIGHT) * 100}
+        />
+      )}
+    </div>
+  );
+}
+
+/** A bar per kind of thing, in the order given (stages keep their order), one hue, with its figure at the end. */
+function RankedBars({ chart }: { chart: Chart }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const max = Math.max(...chart.points.map((p) => p.value), 1);
+  return (
+    <ul className="viz-bars" aria-label={chart.title}>
+      {chart.points.map((p, i) => (
+        <li
+          key={p.label}
+          className={hover === i ? 'viz-bars__row viz-bars__row--hover' : 'viz-bars__row'}
+          onMouseEnter={() => setHover(i)}
+          onMouseLeave={() => setHover(null)}
+        >
+          <span className="viz-bars__label">{p.label}</span>
+          <span className="viz-bars__track" aria-hidden="true">
+            {p.value > 0 && <span className="viz-bars__bar" style={{ width: `${Math.max(1, (p.value / max) * 100)}%` }} />}
+          </span>
+          <span className="viz-bars__value">{formatNumber(p.value)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}

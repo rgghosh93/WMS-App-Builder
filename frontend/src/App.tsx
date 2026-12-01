@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './layout/AppShell';
 import { RolesPage } from './pages/admin/RolesPage';
 import { AppBuilderPage } from './pages/builder/AppBuilderPage';
+import { DashboardsPage } from './pages/reporting/DashboardsPage';
 import { UsersPage } from './pages/admin/UsersPage';
 import { HomePage } from './pages/HomePage';
 import { AsnDetailPage } from './pages/inbound/AsnDetailPage';
@@ -61,6 +62,8 @@ export function App() {
         <Route path="print/asns/:id/lpn-labels" element={<LpnLabelsPage />} />
         <Route element={<AppShell />}>
           <Route index element={<HomePage />} />
+          <Route path="reporting/dashboards" element={<DashboardsPage />} />
+          <Route path="reporting/dashboards/:id" element={<DashboardsPage />} />
           <Route path="builder" element={<AppBuilderPage />} />
           <Route path="builder/:id" element={<AppBuilderPage />} />
           <Route path="master-data/locations" element={<LocationsPage />} />
