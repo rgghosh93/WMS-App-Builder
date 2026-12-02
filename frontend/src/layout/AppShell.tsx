@@ -3,6 +3,7 @@ import { Link, Outlet } from 'react-router-dom';
 import { Building2, KeyRound, LogOut, Menu, Warehouse } from 'lucide-react';
 import { useSession } from '../session/SessionContext';
 import { NotificationBell } from '../pages/builder/NotificationBell';
+import { PreviewTestDataDock } from '../pages/builder/PreviewTestDataDock';
 import { Sidebar } from './Sidebar';
 
 export function AppShell() {
@@ -74,6 +75,7 @@ export function AppShell() {
           <Outlet />
         </main>
       </div>
+      {session && <PreviewTestDataDock />}
     </div>
   );
 }

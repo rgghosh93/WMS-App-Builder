@@ -59,7 +59,8 @@ public class PreviewManager {
     public enum Data { COPY, DEMO }
 
     /** How to start a preview: its port, whether it loads the demo warehouse, and the key test data is made with. */
-    record Launch(int port, boolean demoData, String key) {
+    /** @param builderUrl where this App Builder listens, so the preview's screens can ask it for test data */
+    record Launch(int port, boolean demoData, String key, String builderUrl) {
     }
 
     /** Where a running preview is, and its key: what making test data in it takes. Never shown to anyone. */
@@ -96,9 +97,29 @@ public class PreviewManager {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     private Launcher launcher = PreviewManager::spring;
 
-    public PreviewManager(BuilderSettings settings, EnvironmentCopy copy) {
+    private final org.springframework.core.env.Environment environment;
+
+    public PreviewManager(BuilderSettings settings, EnvironmentCopy copy, org.springframework.core.env.Environment environment) {
         this.settings = settings;
         this.copy = copy;
+        this.environment = environment;
+    }
+
+    /** This server, as its previews reach it on this computer. */
+    String builderUrl() {
+        return "http://127.0.0.1:" + environment.getProperty("local.server.port", environment.getProperty("server.port", "8080"));
+    }
+
+    /** The change request whose running preview holds this key. */
+    java.util.Optional<UUID> changeWithKey(String key) {
+        if (key == null || key.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        byte[] given = key.strip().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return previews.entrySet().stream()
+                .filter(e -> e.getValue().state == State.RUNNING && e.getValue().key != null
+                        && java.security.MessageDigest.isEqual(e.getValue().key.getBytes(java.nio.charset.StandardCharsets.UTF_8), given))
+                .map(java.util.Map.Entry::getKey).findFirst();
     }
 
     void useLauncher(Launcher launcher) {
@@ -236,7 +257,7 @@ public class PreviewManager {
                 if (stopped) {
                     return;
                 }
-                handle = launcher.start(workspace, new Launch(port, data == Data.DEMO, key), log);
+                handle = launcher.start(workspace, new Launch(port, data == Data.DEMO, key, builderUrl()), log);
                 Instant until = Instant.now().plus(STARTING_LIMIT);
                 while (!stopped && Instant.now().isBefore(until)) {
                     if (!handle.isAlive()) {
@@ -380,7 +401,8 @@ public class PreviewManager {
         Files.createDirectories(log.getParent());
         ProcessBuilder builder = new ProcessBuilder(Commands.maven(workspace, "-B", "-q", "spring-boot:run",
                 "-Dspring-boot.run.arguments=--server.port=" + launch.port() + " --wms.builder.enabled=false --wms.demo-data.enabled="
-                        + launch.demoData() + " --wms.preview.enabled=true --wms.preview.key=" + launch.key()))
+                        + launch.demoData() + " --wms.preview.enabled=true --wms.preview.key=" + launch.key()
+                        + " --wms.preview.builder-url=" + launch.builderUrl()))
                 .directory(workspace.resolve("backend").toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
         // A preview runs the change's code: it gets none of this server's secrets, and a database of its own.
         Workspace.secure(builder.environment(), false);

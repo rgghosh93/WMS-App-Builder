@@ -680,6 +680,51 @@ class BuilderTest {
     }
 
     @Test
+    void aPreviewsScreensMakeTestDataWithItsKeyFromThisComputerOnly() throws Exception {
+        String id = changed("docs/hello.txt", "Hello\n", "Hey\n");
+        String link = PreviewLinkController.PATH;
+        // No preview, no key that works.
+        mvc.perform(get(link).header(com.wms.users.PreviewMode.HEADER, "no-such-key")).andExpect(status().isUnauthorized());
+
+        mvc.perform(post("/api/builder/changes/" + id + "/preview")).andExpect(status().isAccepted());
+        running(id);
+        String key = LAUNCHED.key();
+        // The preview knows where to find this App Builder.
+        assertThat(LAUNCHED.builderUrl()).matches("http://127\\.0\\.0\\.1:\\d+");
+
+        mvc.perform(get(link)).andExpect(status().isUnauthorized());
+        mvc.perform(get(link).header(com.wms.users.PreviewMode.HEADER, key + "x")).andExpect(status().isUnauthorized());
+        mvc.perform(get(link).header(com.wms.users.PreviewMode.HEADER, key).with(r -> {
+            r.setRemoteAddr("203.0.113.9");
+            return r;
+        })).andExpect(status().isForbidden());
+        mvc.perform(get(link).header(com.wms.users.PreviewMode.HEADER, key)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("IDLE"));
+
+        llm.uses(null, ScriptedLlm.call("p1", "propose_plan", Map.of("summary", "An order for Acme.", "steps", List.of(
+                Map.of("says", "Order for Acme", "method", "POST", "path", "/api/orders", "body", Map.of("customerName", "Acme"))))));
+        mvc.perform(post(link).header(com.wms.users.PreviewMode.HEADER, key).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"An order for Acme\"}")).andExpect(status().isAccepted());
+        JsonNode planned = testDataSettled(id);
+        assertThat(planned.get("state").asString()).isEqualTo("PLANNED");
+        // Not a developer in the preview: how it is made stays out of what they see.
+        JsonNode seen = json(mvc.perform(get(link).header(com.wms.users.PreviewMode.HEADER, key)).andReturn().getResponse()
+                .getContentAsString());
+        assertThat(seen.at("/plan/steps/0/request").isNull()).isTrue();
+        JsonNode developer = json(mvc.perform(get(link).param("developer", "true").header(com.wms.users.PreviewMode.HEADER, key))
+                .andReturn().getResponse().getContentAsString());
+        assertThat(developer.at("/plan/steps/0/request").asString()).isEqualTo("POST /api/orders");
+
+        mvc.perform(post(link + "/approve").header(com.wms.users.PreviewMode.HEADER, key)).andExpect(status().isAccepted());
+        assertThat(testDataSettled(id).get("state").asString()).isEqualTo("IDLE");
+        assertThat(MADE).containsExactly("POST /api/orders {\"customerName\":\"Acme\"}");
+
+        // Stopped, its key is no good any more.
+        mvc.perform(delete("/api/builder/changes/" + id + "/preview")).andExpect(status().isOk());
+        mvc.perform(get(link).header(com.wms.users.PreviewMode.HEADER, key)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void aTestDataPlanOnlyMakesThings() {
         Map<String, Object> step = Map.of("says", "x", "method", "POST", "path", "/api/orders");
         assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(step)))).isNull();
@@ -726,11 +771,15 @@ class BuilderTest {
     /** What the stand-in preview was asked to make: method, path and body. */
     private static final List<String> MADE = new java.util.concurrent.CopyOnWriteArrayList<>();
 
+    /** How the last preview was started. */
+    private static volatile PreviewManager.Launch LAUNCHED;
+
     /**
      * Stands in for a preview server: answers its health check, says it is a preview, and acts as a small WMS for test
      * data, but only for requests with the preview's key.
      */
     private static PreviewManager.Handle healthOnly(Workspace workspace, PreviewManager.Launch launch, Path log) throws IOException {
+        LAUNCHED = launch;
         com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
                 new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), launch.port()), 0);
         server.createContext("/api/health", exchange -> {

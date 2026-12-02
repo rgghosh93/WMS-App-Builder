@@ -73,6 +73,10 @@ class AccessTest {
                 if (!path.startsWith("/api/") || path.startsWith("/api/session") || path.startsWith("/api/rf/session")) {
                     continue;
                 }
+                // Previews reach the App Builder with their own key, from this computer only, which BuilderTest checks.
+                if (path.startsWith(com.wms.builder.PreviewLinkController.PATH)) {
+                    continue;
+                }
                 Requires requires = AccessConfig.required(method);
                 boolean device = path.startsWith("/api/rf/");
                 boolean reading = info.getMethodsCondition().getMethods().equals(Set.of(RequestMethod.GET));

@@ -37,14 +37,34 @@ public class PreviewMode {
 
     private final boolean enabled;
     private final byte[] key;
+    private final String builderUrl;
 
-    public PreviewMode(@Value("${wms.preview.enabled:false}") boolean enabled, @Value("${wms.preview.key:}") String key) {
+    /** @param builderUrl where the App Builder that started this preview listens, on this computer */
+    public PreviewMode(@Value("${wms.preview.enabled:false}") boolean enabled, @Value("${wms.preview.key:}") String key,
+                       @Value("${wms.preview.builder-url:}") String builderUrl) {
         String trimmed = key == null ? "" : key.strip();
         if (enabled && trimmed.length() < MIN_KEY) {
             log.warn("wms.preview.enabled is set without a key of {} characters or more, so test data can't be made", MIN_KEY);
         }
         this.enabled = enabled && trimmed.length() >= MIN_KEY;
         this.key = this.enabled ? trimmed.getBytes(StandardCharsets.UTF_8) : new byte[0];
+        String url = builderUrl == null ? "" : builderUrl.strip();
+        // Only ever an App Builder on this computer: the key goes nowhere else.
+        this.builderUrl = this.enabled && url.matches("http://(127\\.0\\.0\\.1|localhost):\\d{1,5}") ? url : null;
+    }
+
+    /** People can make test data from this preview's own screens: it knows the App Builder that started it. */
+    public boolean linked() {
+        return builderUrl != null;
+    }
+
+    String builderUrl() {
+        return builderUrl;
+    }
+
+    /** This preview's key, for the App Builder that started it and gave it. */
+    String key() {
+        return new String(key, StandardCharsets.UTF_8);
     }
 
     /** This server is a preview that test data can be made in. */

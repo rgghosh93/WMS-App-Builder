@@ -202,18 +202,6 @@ export function startPreview(id: string, keepData = false): Promise<ChangeDetail
   return request(`/api/builder/changes/${id}/preview${keepData ? '?keepData=true' : ''}`, { method: 'POST' });
 }
 
-export function askTestData(id: string, text: string): Promise<ChangeDetail> {
-  return request(`/api/builder/changes/${id}/test-data`, { method: 'POST', body: JSON.stringify({ text }) });
-}
-
-export function approveTestData(id: string): Promise<ChangeDetail> {
-  return request(`/api/builder/changes/${id}/test-data/approve`, { method: 'POST' });
-}
-
-export function discardTestData(id: string): Promise<ChangeDetail> {
-  return request(`/api/builder/changes/${id}/test-data/discard`, { method: 'POST' });
-}
-
 export function stopPreview(id: string): Promise<ChangeDetail> {
   return request(`/api/builder/changes/${id}/preview`, { method: 'DELETE' });
 }

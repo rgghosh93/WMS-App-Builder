@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Archive, CheckCircle2, Hammer, ExternalLink, MessageCircleQuestion, Play, Plus, RotateCcw, Send, Square } from 'lucide-react';
+import { Archive, CheckCircle2, Database, ExternalLink, Hammer, MessageCircleQuestion, Play, Plus, RotateCcw, Send, Square } from 'lucide-react';
 import {
   acceptChange,
   answerQuestions,
-  approveTestData,
-  askTestData,
-  discardTestData,
   discardChange,
   reopenChange,
   builderStatus,
@@ -26,7 +23,6 @@ import {
 } from '../../api/builder';
 import { errorMessage } from '../../api/http';
 import { QuestionsModal } from './QuestionsModal';
-import { TestDataPanel } from './TestDataPanel';
 import { BUILDER_SEEN } from './NotificationBell';
 import { RichText } from './RichText';
 import { readReport, SummaryCard } from './ChangeSummary';
@@ -228,7 +224,7 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
 
   const working = detail?.change.working ?? false;
   const previewStarting =
-    detail?.preview?.state === 'STARTING' || detail?.testData?.state === 'PLANNING' || detail?.testData?.state === 'MAKING';
+    detail?.preview?.state === 'STARTING';
   useEffect(() => {
     if (!working && !previewStarting) return;
     const handle = setInterval(() => load(), POLL_MS);
@@ -362,20 +358,6 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
           detail={detail}
           onRestart={(keepData) => act(() => startPreview(id, keepData))}
           onStop={() => act(() => stopPreview(id))}
-          onTestData={{
-            ask: async (text) => {
-              try {
-                setDetail(await askTestData(id, text));
-                setSendError(null);
-                return true;
-              } catch (e) {
-                setSendError(errorMessage(e));
-                return false;
-              }
-            },
-            approve: () => act(() => approveTestData(id)),
-            discard: () => act(() => discardTestData(id)),
-          }}
         />
       )}
 
@@ -647,12 +629,10 @@ function PreviewPanel({
   detail,
   onRestart,
   onStop,
-  onTestData,
 }: {
   detail: ChangeDetail;
   onRestart: (keepData: boolean) => void;
   onStop: () => void;
-  onTestData: { ask: (text: string) => Promise<boolean>; approve: () => void; discard: () => void };
 }) {
   const preview = detail.preview!;
   const busy = detail.change.working;
@@ -681,14 +661,11 @@ function PreviewPanel({
         </p>
       )}
       {preview.state === 'RUNNING' && preview.signIn && <PreviewSignIn signIn={preview.signIn} />}
-      {preview.state === 'RUNNING' && detail.testData && (
-        <TestDataPanel
-          testData={detail.testData}
-          developer={detail.developer}
-          onAsk={onTestData.ask}
-          onApprove={onTestData.approve}
-          onDiscard={onTestData.discard}
-        />
+      {preview.state === 'RUNNING' && (
+        <p className="muted preview__test-data">
+          <Database size={14} aria-hidden="true" /> Need more data to try it? Open the preview and use <strong>Make test data</strong>{' '}
+          at the bottom right of its screens. It's made in the preview only, never in the WMS.
+        </p>
       )}
       {preview.state === 'FAILED' && (
         <div role="alert">

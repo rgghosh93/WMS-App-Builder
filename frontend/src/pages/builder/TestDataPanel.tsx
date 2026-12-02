@@ -127,19 +127,21 @@ function PlanStep({ step, developer }: { step: TestDataStep; developer: boolean 
   const Icon = step.outcome === 'DONE' ? CheckCircle2 : step.outcome === 'FAILED' ? XCircle : step.outcome === 'WAITING' ? Loader2 : CircleDashed;
   return (
     <li className={`test-data__step${step.outcome ? ` test-data__step--${step.outcome.toLowerCase()}` : ''}`}>
-      {step.outcome && <Icon size={14} aria-hidden="true" className={step.outcome === 'WAITING' ? 'spin' : undefined} />}
-      <span className="test-data__step-text">
-        <span>{step.says}</span>
-        {step.waitMinutes ? (
-          <span className="muted test-data__wait">
-            <Clock size={12} aria-hidden="true" /> {step.outcome === 'WAITING' ? 'Waiting' : 'Waits'} {step.waitMinutes} minute
-            {step.waitMinutes === 1 ? '' : 's'} first
-          </span>
-        ) : null}
-        {step.outcome === 'FAILED' && step.result && <span className="test-data__why">Refused: {step.result.replace(/^HTTP \d+: /, '')}</span>}
-        {step.outcome === 'NOT_RUN' && <span className="muted">Not made</span>}
-        {developer && step.request && <code className="test-data__request">{step.request}</code>}
-      </span>
+      <div className="test-data__step-row">
+        {step.outcome && <Icon size={14} aria-hidden="true" className={step.outcome === 'WAITING' ? 'spin' : undefined} />}
+        <span className="test-data__step-text">
+          <span>{step.says}</span>
+          {step.waitMinutes ? (
+            <span className="muted test-data__wait">
+              <Clock size={12} aria-hidden="true" /> {step.outcome === 'WAITING' ? 'Waiting' : 'Waits'} {step.waitMinutes} minute
+              {step.waitMinutes === 1 ? '' : 's'} first
+            </span>
+          ) : null}
+          {step.outcome === 'FAILED' && step.result && <span className="test-data__why">Refused: {step.result.replace(/^HTTP \d+: /, '')}</span>}
+          {step.outcome === 'NOT_RUN' && <span className="muted">Not made</span>}
+          {developer && step.request && <code className="test-data__request">{step.request}</code>}
+        </span>
+      </div>
     </li>
   );
 }

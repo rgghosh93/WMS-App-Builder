@@ -9,7 +9,7 @@ import java.util.Set;
 import jakarta.servlet.http.HttpServletRequest;
 
 /** Tells requests made on this computer from those made elsewhere. */
-final class LocalRequests {
+public final class LocalRequests {
 
     private static final Set<String> LOCAL_NAMES = Set.of("localhost", "127.0.0.1", "[::1]", "::1");
 
@@ -17,7 +17,7 @@ final class LocalRequests {
     }
 
     /** The caller, everyone it passed the request on for, and the name it was sent to. */
-    static boolean isLocal(HttpServletRequest request) {
+    public static boolean isLocal(HttpServletRequest request) {
         return LOCAL_NAMES.contains(request.getServerName())
                 && isLoopback(request.getRemoteAddr())
                 && request.getHeader("Forwarded") == null
