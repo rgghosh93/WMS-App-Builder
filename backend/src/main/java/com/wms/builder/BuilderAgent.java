@@ -70,6 +70,10 @@ class BuilderAgent {
         void results(Llm.Message results);
     }
 
+    /** What the agent is told when it changed the WMS but finished without its summary; hidden from the person. */
+    static final String SUMMARY_PLEASE = "You changed the WMS in this run but finished without report_change, so the person "
+            + "gets no summary page. Send it now with report_change. Don't write it in a message as well.";
+
     /** How a run ended. */
     enum Outcome { ANSWERED, ASKING, STOPPED, OUT_OF_STEPS, REFUSED, CUT_SHORT }
 
@@ -91,6 +95,8 @@ class BuilderAgent {
     Outcome run(List<Llm.Message> history, Workspace workspace, Listener listener, BooleanSupplier stop) {
         List<Llm.Tool> definitions = tools.definitions();
         List<Llm.Message> conversation = new ArrayList<>(history);
+        boolean changed = false;
+        boolean reminded = false;
         for (int step = 0; step < maxSteps; step++) {
             if (stop.getAsBoolean()) {
                 return Outcome.STOPPED;
@@ -101,6 +107,15 @@ class BuilderAgent {
             List<Llm.ToolCall> calls = reply.toolCalls();
             if (reply.stop() == Llm.Stop.REFUSED) {
                 return Outcome.REFUSED;
+            }
+            if (calls.isEmpty() && reply.stop() == Llm.Stop.DONE && changed && !reminded) {
+                // It built something and wrote its summary as a message: once, it is asked for the summary page instead.
+                // The reminder goes in as a result, which people don't see, so the conversation stays as they had it.
+                reminded = true;
+                Llm.Message reminder = Llm.Message.user(List.of(new Llm.Text(SUMMARY_PLEASE)));
+                listener.results(reminder);
+                conversation.add(reminder);
+                continue;
             }
             if (calls.isEmpty()) {
                 return switch (reply.stop()) {
@@ -132,11 +147,15 @@ class BuilderAgent {
             }
             List<Llm.Block> results = new ArrayList<>();
             for (Llm.ToolCall call : calls) {
-                results.add(reply.stop() == Llm.Stop.MAX_TOKENS
+                Llm.ToolResult result = reply.stop() == Llm.Stop.MAX_TOKENS
                         // The last call may be cut off part way, so none of them is trusted.
                         ? new Llm.ToolResult(call.id(), "Your answer was cut off before this was complete, so nothing was done. "
                                 + "Send it again in smaller pieces: edit_file rather than write_file for big files.", true)
-                        : tools.run(workspace, call));
+                        : tools.run(workspace, call);
+                results.add(result);
+                if (!result.error() && (call.name().equals(BuilderTools.WRITE) || call.name().equals(BuilderTools.EDIT))) {
+                    changed = true;
+                }
             }
             Llm.Message answered = Llm.Message.user(results);
             listener.results(answered);

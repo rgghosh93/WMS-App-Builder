@@ -98,7 +98,7 @@ class BuilderTest {
                 ScriptedLlm.call("c3", "write_file", Map.of("path", ".github/workflows/x.yml", "content", "on: push")),
                 ScriptedLlm.call("c4", "write_file", Map.of("path", "backend/src/main/resources/db/migration/V31__x.sql", "content", "")),
                 ScriptedLlm.call("c5", "read_file", Map.of("path", "../outside.txt")));
-        llm.says("The greeting now says hello there.");
+        llm.uses("The greeting now says hello there.", ScriptedLlm.call("c6", "report_change", SUMMARY));
 
         JsonNode created = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"text\":\"Make the greeting friendlier\\nIt is too short.\"}"))
@@ -112,7 +112,7 @@ class BuilderTest {
         JsonNode done = settled(id);
         assertThat(done.at("/lastProblem").isNull()).isTrue();
         List<String> roles = done.get("entries").valueStream().map(e -> e.get("role").asString()).toList();
-        assertThat(roles).containsExactly("PERSON", "AGENT", "RESULTS", "AGENT", "RESULTS", "AGENT");
+        assertThat(roles).containsExactly("PERSON", "AGENT", "RESULTS", "AGENT", "RESULTS", "AGENT", "RESULTS");
 
         JsonNode read = done.at("/entries/2/blocks/0");
         assertThat(read.get("type").asString()).isEqualTo("tool_result");
@@ -147,7 +147,8 @@ class BuilderTest {
         settled(id);
         List<Llm.Message> carried = llm.requests.getLast().messages();
         assertThat(carried).hasSize(7);
-        assertThat(carried.getLast().blocks()).containsExactly(new Llm.Text("Thanks"));
+        assertThat(carried.getLast().blocks()).containsExactly(new Llm.ToolResult("c6", "The summary is shown to them.", false),
+                new Llm.Text("Thanks"));
         assertThat(carried.get(5).role()).isEqualTo(Llm.Role.ASSISTANT);
 
         mvc.perform(get("/api/builder/changes")).andExpect(jsonPath("$[?(@.number == '" + number + "')].working").value(false));
@@ -216,7 +217,7 @@ class BuilderTest {
 
         // More work makes it not accepted as it is now, until it is accepted again.
         llm.uses(null, ScriptedLlm.call("e2", "edit_file", Map.of("path", "docs/accept.txt", "old_text", "Good morning", "new_text", "Good day")));
-        llm.says("Changed it again.");
+        llm.uses("Changed it again.", ScriptedLlm.call("e3", "report_change", SUMMARY));
         mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"text\":\"Say good day instead\"}")).andExpect(status().isAccepted());
         assertThat(settled(id).at("/accepted/upToDate").asBoolean()).isFalse();
@@ -483,6 +484,38 @@ class BuilderTest {
         settled(id);
         assertThat(llm.requests.getLast().messages().getLast().blocks()).containsExactly(
                 new Llm.ToolResult("r1", "The summary is shown to them.", false), new Llm.Text("Thanks"));
+    }
+
+    @Test
+    void anAgentThatBuiltSomethingIsAskedOnceForItsSummaryPage() throws Exception {
+        llm.uses(null, ScriptedLlm.call("n1", "edit_file", Map.of("path", "docs/hello.txt", "old_text", "Hello\n", "new_text", "Hi\n")));
+        llm.says("I've changed the greeting. Here is how to try it: open the docs.");
+        llm.uses(null, ScriptedLlm.call("n2", "report_change", SUMMARY));
+        String id = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"Shorter greeting\"}")).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
+        JsonNode done = settled(id);
+        assertThat(done.at("/lastProblem").isNull()).isTrue();
+        assertThat(llm.requests).hasSize(3);
+        assertThat(llm.requests.getLast().messages().getLast().blocks()).containsExactly(new Llm.Text(BuilderAgent.SUMMARY_PLEASE));
+        List<JsonNode> entries = done.get("entries").valueStream().toList();
+        assertThat(entries.get(entries.size() - 2).at("/blocks/0/name").asString()).isEqualTo("report_change");
+
+        // Asked once only: a second message instead is where it ends.
+        llm.uses(null, ScriptedLlm.call("n3", "edit_file", Map.of("path", "docs/hello.txt", "old_text", "Hi\n", "new_text", "Hey\n")));
+        llm.says("Changed it.");
+        llm.says("Still changed.");
+        int before = llm.requests.size();
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"Hey instead\"}")).andExpect(status().isAccepted());
+        assertThat(settled(id).at("/lastProblem").isNull()).isTrue();
+        assertThat(llm.requests).hasSize(before + 3);
+
+        // Talking without building anything isn't asked for a summary.
+        llm.says("Greetings are in docs/hello.txt.");
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"Where are greetings?\"}")).andExpect(status().isAccepted());
+        settled(id);
+        assertThat(llm.requests).hasSize(before + 4);
     }
 
     @Test
@@ -761,12 +794,17 @@ class BuilderTest {
     /** A change request in which the agent has replaced {@code from} with {@code to} in {@code path}. */
     private String changed(String path, String from, String to) throws Exception {
         llm.uses(null, ScriptedLlm.call("e1", "edit_file", Map.of("path", path, "old_text", from, "new_text", to)));
-        llm.says("Done.");
+        llm.uses(null, ScriptedLlm.call("e9", "report_change", SUMMARY));
         String id = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"text\":\"Change " + path + "\"}")).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
         assertThat(settled(id).at("/files").valueStream().map(JsonNode::asString).toList()).containsExactly("M " + path);
         return id;
     }
+
+    /** A summary for a run that built something to finish with. */
+    private static final Map<String, Object> SUMMARY = Map.of("headline", "Done.",
+            "changes", List.of(Map.of("area", "Docs", "what", "Changed.")),
+            "checklist", List.of(Map.of("item", "It changed", "result", "passed")));
 
     /** What the stand-in preview was asked to make: method, path and body. */
     private static final List<String> MADE = new java.util.concurrent.CopyOnWriteArrayList<>();
