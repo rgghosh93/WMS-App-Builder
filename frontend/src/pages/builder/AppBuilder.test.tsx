@@ -267,13 +267,16 @@ describe('App Builder', () => {
         plan: {
           summary: 'Three Acme orders due yesterday',
           steps: [
-            { number: 1, says: 'Make order 1 for Acme', request: null, outcome: null, result: null },
-            { number: 2, says: 'Make order 2 for Acme', request: null, outcome: null, result: null },
+            { number: 1, says: 'Make order 1 for Acme', request: null, outcome: null, result: null, waitMinutes: null },
+            { number: 2, says: 'Pick order 1 on a handheld', request: null, outcome: null, result: null, waitMinutes: 10 },
           ],
+          then: 'Pack and ship the orders.',
         },
       },
     });
     expect(await screen.findByText('Three Acme orders due yesterday', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByText(/Waits 10 minutes first/)).toBeInTheDocument();
+    expect(screen.getByText(/Then: Pack and ship the orders\./)).toBeInTheDocument();
     expect(sent.filter((s) => s.path.endsWith('/approve'))).toHaveLength(0);
     await user.click(screen.getByRole('button', { name: 'Make this data' }));
     expect(sent.at(-1)).toEqual({ method: 'POST', path: '/api/builder/changes/c1/test-data/approve', body: null });
@@ -288,9 +291,10 @@ describe('App Builder', () => {
         plan: {
           summary: 'Three Acme orders due yesterday',
           steps: [
-            { number: 1, says: 'Make order 1 for Acme', request: null, outcome: 'DONE', result: null },
-            { number: 2, says: 'Make order 2 for Acme', request: null, outcome: 'FAILED', result: 'HTTP 400: Acme has no such item' },
+            { number: 1, says: 'Make order 1 for Acme', request: null, outcome: 'DONE', result: null, waitMinutes: null },
+            { number: 2, says: 'Pick order 1 on a handheld', request: null, outcome: 'FAILED', result: 'HTTP 400: Acme has no such item', waitMinutes: 10 },
           ],
+          then: null,
         },
       },
     });
@@ -305,7 +309,11 @@ describe('App Builder', () => {
       testData: {
         state: 'PLANNED',
         notes: [],
-        plan: { summary: 'One order', steps: [{ number: 1, says: 'Make an order', request: 'POST /api/orders', outcome: null, result: null }] },
+        plan: {
+          summary: 'One order',
+          steps: [{ number: 1, says: 'Make an order', request: 'POST /api/orders', outcome: null, result: null, waitMinutes: null }],
+          then: null,
+        },
       },
     });
     show('/builder/c1');

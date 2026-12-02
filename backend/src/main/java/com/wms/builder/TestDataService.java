@@ -45,6 +45,9 @@ public class TestDataService {
     private static final Logger log = LoggerFactory.getLogger(TestDataService.class);
     static final int MAX_STEPS = 40;
     static final int MAX_LOOKUPS = 30;
+    /** The longest a step waits before it runs, and the longest a plan waits in all, in minutes. */
+    static final int MAX_WAIT = 30;
+    static final int MAX_WAITING = 120;
     private static final int SHOWN = 6000;
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{step(\\d+)\\.([A-Za-z0-9_.]+)}}");
     private static final List<String> METHODS = List.of("POST", "PUT", "PATCH", "DELETE");
@@ -58,6 +61,20 @@ public class TestDataService {
             - Find the API in the code: controllers are in backend/src/main/java/com/wms (search for @PostMapping, \
             @PutMapping and @RequestMapping), and what they take is in the request records next to them. Read only what \
             you need.
+            - Work people do on handhelds is in the Rf*Controller classes under /api/rf: receiving, put-away, picking, \
+            packing, loading and shipping, counting, moves and replenishment. You can do that work too, as the test-data \
+            user on a handheld, so data can include orders picked, packed and shipped, ASNs received and put away, counts \
+            entered and replenishments done. Follow each flow the way the handheld screen does (frontend/src/pages/rf \
+            shows the order of the calls). A handheld holds one task at a time: finish, drop or release it before \
+            starting the next. Never sign in or out (/api/rf/session).
+            - When later steps depend on things earlier steps create that you can't know yet (the pick tasks an \
+            allocation makes, the LPNs a receipt makes, the replenishment tasks a run makes), plan in stages: propose the \
+            first stage now, and say in "then" what the next stage will do. Once the person approves and it is made, you \
+            plan the next stage from what the preview then holds, and they approve that too.
+            - Everything happens at the time it is made. When the person wants time between things (to see a \
+            dock-to-stock time, a cycle time or a pick rate), a step can wait up to 30 minutes before it runs, at most 120 \
+            minutes in a plan. Say in the summary how long it will take. Work can't be dated in the past; say so plainly \
+            if the person asks for that.
             - Look at what the preview already holds with wms_get, and use real records: existing items, owners, \
             locations, vendors, customers. Never invent an id or code that the data you read doesn't have.
             - Make new records rather than change existing ones, unless the person asks for changes. Never delete.
@@ -113,12 +130,13 @@ public class TestDataService {
      *
      * @param request for developers: how it is made, like "POST /api/orders"
      */
-    public record Step(int number, String says, String request, Outcome outcome, String result) {
+    public record Step(int number, String says, String request, Outcome outcome, String result, Integer waitMinutes) {
     }
 
     public enum Outcome { WAITING, DONE, FAILED, NOT_RUN }
 
-    public record Plan(String summary, List<Step> steps) {
+    /** @param then what the next stage will do, once this one is made; null when this is all */
+    public record Plan(String summary, List<Step> steps, String then) {
     }
 
     public record View(State state, List<Note> notes, Plan plan) {
@@ -133,7 +151,7 @@ public class TestDataService {
         synchronized (session) {
             Plan plan = session.plan == null ? null : new Plan(session.plan.summary(), session.plan.steps().stream()
                     .map(s -> developer ? s : new Step(s.number(), s.says(), null, s.outcome(), s.outcome() == Outcome.FAILED
-                            ? plainFailure(s.result()) : null)).toList());
+                            ? plainFailure(s.result()) : null, s.waitMinutes())).toList(), session.plan.then());
             return new View(session.state, List.copyOf(session.notes), plan);
         }
     }
@@ -167,6 +185,8 @@ public class TestDataService {
                 session.answer("Not approved: they said something else instead.", true);
                 session.plan = null;
             }
+            session.llm = llm;
+            session.workspace = workspace;
             session.notes.add(new Note("PERSON", text.strip(), Instant.now()));
             // What they say goes with any tool results waiting before it: one message, results first.
             if (!session.conversation.isEmpty() && session.conversation.getLast().role() == Llm.Role.USER) {
@@ -192,7 +212,7 @@ public class TestDataService {
             }
             session.state = State.MAKING;
         }
-        work.submit(() -> make(session, target));
+        work.submit(() -> make(id, session, target));
     }
 
     /** The person doesn't want the plan; nothing is made. */
@@ -295,7 +315,7 @@ public class TestDataService {
 
     // --- Making --------------------------------------------------------------------------------------------------------
 
-    private void make(Session session, PreviewManager.Target target) {
+    private void make(UUID id, Session session, PreviewManager.Target target) {
         List<Planned> planned;
         synchronized (session) {
             planned = session.planned;
@@ -307,6 +327,9 @@ public class TestDataService {
         for (int i = 0; i < planned.size(); i++) {
             Planned step = planned.get(i);
             mark(session, i, Outcome.WAITING, null);
+            if (step.waitMinutes() > 0 && !waitFor(id, session, step.waitMinutes())) {
+                return; // the preview stopped meanwhile
+            }
             try {
                 String path = apiPath(fill(step.path(), answers));
                 Object body = step.body() == null ? null : fillAll(step.body(), answers);
@@ -338,12 +361,47 @@ public class TestDataService {
             for (int i = failedAt + 1; failedAt >= 0 && i < planned.size(); i++) {
                 markLocked(session, i, Outcome.NOT_RUN, null);
             }
-            String summary = failure == null ? "Made all " + planned.size() + " steps."
+            String summary = failure == null ? (planned.size() == 1 ? "Made it." : "Made all " + planned.size() + " steps.")
                     : "Made " + made.size() + " of " + planned.size() + " steps. Step " + (failedAt + 1) + " was refused by the WMS: "
                             + plainFailure(failure) + " Nothing after it was made.";
+            String then = failure == null ? session.plan.then() : null;
             session.answer("Approved and carried out. " + summary, false);
+            if (then != null && session.llm != null) {
+                // On to the next stage, planned from what the preview holds now; it waits for approval like the first.
+                session.notes.add(new Note("AGENT", summary + " Now working out the next part: " + then, Instant.now()));
+                List<Llm.Block> blocks = session.conversation.getLast().role() == Llm.Role.USER
+                        ? new ArrayList<>(session.conversation.removeLast().blocks()) : new ArrayList<>();
+                blocks.add(new Llm.Text("Now plan the next stage: " + then + " Look at what the preview holds now with wms_get "
+                        + "first."));
+                session.conversation.add(Llm.Message.user(blocks));
+                session.state = State.PLANNING;
+                LlmGateway llm = session.llm;
+                Workspace workspace = session.workspace;
+                work.submit(() -> plan(session, llm, workspace, target));
+                return;
+            }
             session.notes.add(new Note("AGENT", summary, Instant.now()));
             session.state = failure == null ? State.IDLE : State.WAITING;
+        }
+    }
+
+    /** How long a minute of waiting is; shorter in tests. */
+    volatile Duration minute = Duration.ofMinutes(1);
+
+    /** Waits before a step, as the plan says; false if the preview's test data was forgotten meanwhile. */
+    private boolean waitFor(UUID id, Session session, int minutes) {
+        long until = System.nanoTime() + minute.multipliedBy(minutes).toNanos();
+        try {
+            while (System.nanoTime() < until) {
+                if (sessions.get(id) != session) {
+                    return false;
+                }
+                Thread.sleep(Math.min(1000, Math.max(1, (until - System.nanoTime()) / 1_000_000)));
+            }
+            return sessions.get(id) == session;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 
@@ -375,7 +433,7 @@ public class TestDataService {
     // --- The plan ------------------------------------------------------------------------------------------------------
 
     /** A step as it will be sent. */
-    record Planned(String says, String method, String path, Object body) {
+    record Planned(String says, String method, String path, Object body, int waitMinutes) {
     }
 
     /** What is wrong with a proposed plan, or null if nothing is. */
@@ -389,6 +447,10 @@ public class TestDataService {
         if (steps.size() > MAX_STEPS) {
             return "Keep the plan to " + MAX_STEPS + " steps or fewer";
         }
+        if (input.get("then") != null && (!(input.get("then") instanceof String then) || then.isBlank() || then.length() > 500)) {
+            return "then says, in a sentence or two, what the next stage will do; leave it out when this is all";
+        }
+        int waiting = 0;
         for (Object each : steps) {
             if (!(each instanceof Map<?, ?> step) || !(step.get("says") instanceof String says) || says.isBlank()) {
                 return "Each step needs says: what it makes, in plain words";
@@ -403,9 +465,18 @@ public class TestDataService {
                 return "Each step's path starts with /api/";
             }
             if (path.startsWith("/api/builder") || path.startsWith("/api/session") || path.startsWith("/api/users")
-                    || path.startsWith("/api/roles")) {
+                    || path.startsWith("/api/roles") || path.startsWith("/api/rf/session")) {
                 return "Test data doesn't touch users, sign-in or the App Builder";
             }
+            Object wait = step.get("wait_minutes");
+            if (wait != null && (!(wait instanceof Number n) || n.doubleValue() != Math.rint(n.doubleValue()) || n.intValue() < 0
+                    || n.intValue() > MAX_WAIT)) {
+                return "wait_minutes is a whole number of minutes from 0 to " + MAX_WAIT;
+            }
+            waiting += wait == null ? 0 : ((Number) wait).intValue();
+        }
+        if (waiting > MAX_WAITING) {
+            return "Keep the waiting in a plan to " + MAX_WAITING + " minutes or less";
         }
         return null;
     }
@@ -415,7 +486,7 @@ public class TestDataService {
         for (Object each : (List<?>) input.get("steps")) {
             Map<?, ?> step = (Map<?, ?>) each;
             out.add(new Planned(((String) step.get("says")).strip(), ((String) step.get("method")).toUpperCase(java.util.Locale.ROOT),
-                    (String) step.get("path"), step.get("body")));
+                    (String) step.get("path"), step.get("body"), step.get("wait_minutes") instanceof Number n ? n.intValue() : 0));
         }
         return out;
     }
@@ -424,9 +495,10 @@ public class TestDataService {
         List<Step> steps = new ArrayList<>();
         int n = 1;
         for (Planned p : steps(input)) {
-            steps.add(new Step(n++, p.says(), p.method() + " " + p.path(), null, null));
+            steps.add(new Step(n++, p.says(), p.method() + " " + p.path(), null, null, p.waitMinutes() > 0 ? p.waitMinutes() : null));
         }
-        return new Plan(((String) input.get("summary")).strip(), steps);
+        return new Plan(((String) input.get("summary")).strip(), steps,
+                input.get("then") instanceof String then && !then.isBlank() ? then.strip() : null);
     }
 
     /** {@code {{stepN.field}}} in a path or a value: what step N's answer said there. */
@@ -493,7 +565,12 @@ public class TestDataService {
                                                 "method", new java.util.TreeMap<>(Map.of("type", "string", "enum", List.of("POST", "PUT", "PATCH"))),
                                                 "path", text("The API path, starting /api/; may use {{stepN.field}}"),
                                                 "body", new java.util.TreeMap<>(Map.of("type", "object",
-                                                        "description", "The request's JSON body; values may use {{stepN.field}}"))))))))),
+                                                        "description", "The request's JSON body; values may use {{stepN.field}}")),
+                                                "wait_minutes", new java.util.TreeMap<>(Map.of("type", "integer", "minimum", 0,
+                                                        "maximum", MAX_WAIT, "description", "Minutes to wait before this step, "
+                                                                + "to put time between things; leave out for none")))))))),
+                        "then", text("What the next stage will do once this one is made, when it depends on what this one "
+                                + "makes; leave out when this is all")),
                         List.of("summary", "steps")));
     }
 
@@ -538,8 +615,8 @@ public class TestDataService {
     private static void markLocked(Session session, int index, Outcome outcome, String result) {
         List<Step> steps = new ArrayList<>(session.plan.steps());
         Step s = steps.get(index);
-        steps.set(index, new Step(s.number(), s.says(), s.request(), outcome, result));
-        session.plan = new Plan(session.plan.summary(), steps);
+        steps.set(index, new Step(s.number(), s.says(), s.request(), outcome, result, s.waitMinutes()));
+        session.plan = new Plan(session.plan.summary(), steps, session.plan.then());
     }
 
     private String problem(HttpResponse<String> answer) {
@@ -592,6 +669,9 @@ public class TestDataService {
         List<Planned> planned = List.of();
         String planCall;
         List<Llm.Block> pendingResults = new ArrayList<>();
+        /** Who plans, and from which code: kept for planning the next stage of a plan. */
+        LlmGateway llm;
+        Workspace workspace;
 
         /** Answers the propose_plan call, so the conversation stays whole for what comes next. */
         void answer(String result, boolean error) {

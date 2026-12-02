@@ -4194,3 +4194,26 @@ a.dash-row:hover {
   font-size: 12px;
   color: var(--text-muted);
 }
+
+.test-data__then {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.test-data__then svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.test-data__wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.test-data__step .test-data__wait svg {
+  margin-right: 0;
+}

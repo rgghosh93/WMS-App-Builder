@@ -62,7 +62,9 @@ public class AccessConfig implements WebMvcConfigurer {
     private final class Device implements HandlerInterceptor {
         @Override
         public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
-            DeviceUser user = devices.find(cookie(request, DeviceSessionController.COOKIE)).orElseThrow(AccessConfig::signInFirst);
+            // In an App Builder preview, test data can do handheld work too, as the same user of its own.
+            DeviceUser user = preview.makesTestData(request) ? PreviewMode.TEST_DATA_DEVICE
+                    : devices.find(cookie(request, DeviceSessionController.COOKIE)).orElseThrow(AccessConfig::signInFirst);
             require(handler, user.permissions(), true);
             request.setAttribute(DeviceUser.ATTRIBUTE, user);
             Site.enter(user.facility().id());

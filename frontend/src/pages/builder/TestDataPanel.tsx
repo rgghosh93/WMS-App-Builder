@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, CircleDashed, Database, Loader2, Sparkles, XCircle } from 'lucide-react';
+import { ArrowRight, CheckCircle2, CircleDashed, Clock, Database, Loader2, Sparkles, XCircle } from 'lucide-react';
 import type { TestData, TestDataStep } from '../../api/builder';
 
 /**
@@ -64,6 +64,11 @@ export function TestDataPanel({
               <PlanStep key={step.number} step={step} developer={developer} />
             ))}
           </ol>
+          {testData.plan.then && (
+            <p className="test-data__then">
+              <ArrowRight size={14} aria-hidden="true" /> Then: {testData.plan.then} You'll see that plan before it's made.
+            </p>
+          )}
           {testData.state === 'PLANNED' && (
             <div className="button-row">
               <button type="button" className="button button--primary" onClick={onApprove}>
@@ -96,7 +101,7 @@ export function TestDataPanel({
           placeholder={
             testData.state === 'PLANNED'
               ? 'Or say what to change in the plan'
-              : 'Describe the data you want, like "5 orders for Acme due yesterday, two of them short of stock"'
+              : 'Describe the data you want, like "5 orders for Acme due today, 3 of them picked, packed and shipped"'
           }
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -125,6 +130,12 @@ function PlanStep({ step, developer }: { step: TestDataStep; developer: boolean 
       {step.outcome && <Icon size={14} aria-hidden="true" className={step.outcome === 'WAITING' ? 'spin' : undefined} />}
       <span className="test-data__step-text">
         <span>{step.says}</span>
+        {step.waitMinutes ? (
+          <span className="muted test-data__wait">
+            <Clock size={12} aria-hidden="true" /> {step.outcome === 'WAITING' ? 'Waiting' : 'Waits'} {step.waitMinutes} minute
+            {step.waitMinutes === 1 ? '' : 's'} first
+          </span>
+        ) : null}
         {step.outcome === 'FAILED' && step.result && <span className="test-data__why">Refused: {step.result.replace(/^HTTP \d+: /, '')}</span>}
         {step.outcome === 'NOT_RUN' && <span className="muted">Not made</span>}
         {developer && step.request && <code className="test-data__request">{step.request}</code>}

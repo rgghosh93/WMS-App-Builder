@@ -41,13 +41,16 @@ export interface TestDataStep {
   outcome: 'WAITING' | 'DONE' | 'FAILED' | 'NOT_RUN' | null;
   /** Why it was refused, or for developers what came back. */
   result: string | null;
+  /** Minutes it waits before it runs, to put time between things. */
+  waitMinutes: number | null;
 }
 
 /** Making test data in the preview: the conversation about it, and the plan. */
 export interface TestData {
   state: 'IDLE' | 'PLANNING' | 'PLANNED' | 'MAKING' | 'WAITING';
   notes: { from: 'PERSON' | 'AGENT'; text: string; at: string }[];
-  plan: { summary: string; steps: TestDataStep[] } | null;
+  /** `then`: what the next part does once this one is made; it is planned and shown for approval in turn. */
+  plan: { summary: string; steps: TestDataStep[]; then: string | null } | null;
 }
 
 /** A question the agent asks before building. */

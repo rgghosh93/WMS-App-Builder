@@ -55,6 +55,7 @@ class BuilderTest {
     @Autowired private ObjectMapper mapper;
     @Autowired private ScriptedLlm llm;
     @Autowired private PreviewManager previews;
+    @Autowired private TestDataService testData;
 
     @TestConfiguration
     static class Script {
@@ -269,29 +270,37 @@ class BuilderTest {
         assertThat(running.get("state").asString()).isEqualTo("RUNNING");
         assertThat(running.get("url").asString()).matches("http://127\\.0\\.0\\.1:1809[0-4]");
         assertThat(running.get("upToDate").asBoolean()).isTrue();
-        // It runs on a copy of this WMS's data, which has its users: you sign in with your own account.
-        assertThat(running.get("data").asString()).isEqualTo("COPY");
-        assertThat(running.get("copiedAt").isNull()).isFalse();
-        assertThat(running.at("/signIn/userCode").isNull()).isTrue();
-        assertThat(running.at("/signIn/note").asString()).startsWith("Sign in with your own WMS account");
         Path data = HOME.resolve("work").resolve(json(mvc.perform(get("/api/builder/changes/" + id)).andReturn().getResponse()
                 .getContentAsString()).at("/change/number").asString()).resolve("backend/data");
-        assertThat(data.resolve("wms.mv.db")).exists();
-        try (java.sql.Connection copy = java.sql.DriverManager.getConnection("jdbc:h2:file:" + data.resolve("wms").toAbsolutePath()
-                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH", "wms", "");
-             java.sql.ResultSet rows = copy.createStatement().executeQuery("SELECT COUNT(*) FROM builder_changes")) {
-            rows.next();
-            assertThat(rows.getLong(1)).as("the copy has what the WMS had").isPositive();
-        }
+        if (Boolean.getBoolean("wms.test.postgres")) {
+            // PostgreSQL can't be copied here: the preview has the demo warehouse, and an administrator
+            // made for whoever started it.
+            assertThat(running.get("data").asString()).isEqualTo("DEMO");
+            assertThat(running.at("/signIn/userCode").asString()).isNotBlank();
+            assertThat(running.at("/signIn/password").asString()).hasSizeGreaterThanOrEqualTo(12);
+        } else {
+            // It runs on a copy of this WMS's data, which has its users: you sign in with your own account.
+            assertThat(running.get("data").asString()).isEqualTo("COPY");
+            assertThat(running.get("copiedAt").isNull()).isFalse();
+            assertThat(running.at("/signIn/userCode").isNull()).isTrue();
+            assertThat(running.at("/signIn/note").asString()).startsWith("Sign in with your own WMS account");
+            assertThat(data.resolve("wms.mv.db")).exists();
+            try (java.sql.Connection copy = java.sql.DriverManager.getConnection("jdbc:h2:file:" + data.resolve("wms").toAbsolutePath()
+                    + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH", "wms", "");
+                 java.sql.ResultSet rows = copy.createStatement().executeQuery("SELECT COUNT(*) FROM builder_changes")) {
+                rows.next();
+                assertThat(rows.getLong(1)).as("the copy has what the WMS had").isPositive();
+            }
 
-        // Started again keeping its data, the copy stays; started fresh, it is copied again.
-        Files.writeString(data.resolve("kept.txt"), "test data");
-        mvc.perform(post("/api/builder/changes/" + id + "/preview").param("keepData", "true")).andExpect(status().isAccepted());
-        running(id);
-        assertThat(data.resolve("kept.txt")).exists();
-        mvc.perform(post("/api/builder/changes/" + id + "/preview")).andExpect(status().isAccepted());
-        running(id);
-        assertThat(data.resolve("kept.txt")).doesNotExist();
+            // Started again keeping its data, the copy stays; started fresh, it is copied again.
+            Files.writeString(data.resolve("kept.txt"), "test data");
+            mvc.perform(post("/api/builder/changes/" + id + "/preview").param("keepData", "true")).andExpect(status().isAccepted());
+            running(id);
+            assertThat(data.resolve("kept.txt")).exists();
+            mvc.perform(post("/api/builder/changes/" + id + "/preview")).andExpect(status().isAccepted());
+            running(id);
+            assertThat(data.resolve("kept.txt")).doesNotExist();
+        }
 
         llm.says("Nothing to change.");
         mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
@@ -629,6 +638,48 @@ class BuilderTest {
     }
 
     @Test
+    void testDataIsMadeInStagesWithHandheldWorkAndWaits() throws Exception {
+        testData.minute = Duration.ofMillis(50);
+        String id = changed("docs/hello.txt", "Hello\n", "Hullo\n");
+        mvc.perform(post("/api/builder/changes/" + id + "/preview")).andExpect(status().isAccepted());
+        running(id);
+
+        llm.uses(null, ScriptedLlm.call("p1", "propose_plan", Map.of(
+                "summary", "An order for Acme, then picked.",
+                "then", "Pick the order on a handheld.",
+                "steps", List.of(Map.of("says", "Order for Acme", "method", "POST", "path", "/api/orders",
+                        "body", Map.of("customerName", "Acme"))))));
+        mvc.perform(post("/api/builder/changes/" + id + "/test-data").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"An order for Acme, picked\"}")).andExpect(status().isAccepted());
+        JsonNode first = testDataSettled(id);
+        assertThat(first.at("/plan/then").asString()).isEqualTo("Pick the order on a handheld.");
+
+        // Once the first stage is made, the next is planned from what the preview holds then, and waits for approval too.
+        llm.uses(null, ScriptedLlm.call("p2", "propose_plan", Map.of(
+                "summary", "Pick it, a minute later.",
+                "steps", List.of(Map.of("says", "Start picking the order", "method", "POST", "path", "/api/rf/picking/start",
+                        "body", Map.of("taskId", "t1"), "wait_minutes", 1)))));
+        mvc.perform(post("/api/builder/changes/" + id + "/test-data/approve")).andExpect(status().isAccepted());
+        JsonNode second = testDataSettled(id);
+        assertThat(second.get("state").asString()).isEqualTo("PLANNED");
+        assertThat(second.at("/plan/summary").asString()).isEqualTo("Pick it, a minute later.");
+        assertThat(second.at("/plan/steps/0/waitMinutes").asInt()).isEqualTo(1);
+        assertThat(second.at("/plan/then").isNull()).isTrue();
+        assertThat(second.get("notes").valueStream().map(n -> n.get("text").asString()).toList())
+                .contains("Made it. Now working out the next part: Pick the order on a handheld.");
+        assertThat(MADE).containsExactly("POST /api/orders {\"customerName\":\"Acme\"}");
+        Llm.Request next = llm.requests.stream().filter(r -> r.system().equals(TestDataService.SYSTEM)).toList().getLast();
+        assertThat(next.messages().getLast().blocks().toString()).contains("Approved and carried out", "Now plan the next stage");
+
+        mvc.perform(post("/api/builder/changes/" + id + "/test-data/approve")).andExpect(status().isAccepted());
+        JsonNode made = testDataSettled(id);
+        assertThat(made.get("state").asString()).isEqualTo("IDLE");
+        assertThat(MADE).hasSize(2);
+        assertThat(MADE.get(1)).isEqualTo("POST /api/rf/picking/start {\"taskId\":\"t1\"}");
+        mvc.perform(delete("/api/builder/changes/" + id + "/preview")).andExpect(status().isOk());
+    }
+
+    @Test
     void aTestDataPlanOnlyMakesThings() {
         Map<String, Object> step = Map.of("says", "x", "method", "POST", "path", "/api/orders");
         assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(step)))).isNull();
@@ -640,6 +691,17 @@ class BuilderTest {
                 "path", "https://elsewhere/api"))))).isEqualTo("Each step's path starts with /api/");
         assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(Map.of("says", "x", "method", "GET",
                 "path", "/api/orders"))))).startsWith("Each step's method is");
+        assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(Map.of("says", "x", "method", "POST",
+                "path", "/api/rf/session"))))).isEqualTo("Test data doesn't touch users, sign-in or the App Builder");
+        assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(Map.of("says", "x", "method", "POST",
+                "path", "/api/rf/picking/start"))))).isNull();
+        assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(Map.of("says", "x", "method", "POST",
+                "path", "/api/orders", "wait_minutes", 31))))).startsWith("wait_minutes is a whole number");
+        Map<String, Object> waits = Map.of("says", "x", "method", "POST", "path", "/api/orders", "wait_minutes", 30);
+        assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(waits, waits, waits, waits)))).isNull();
+        assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(waits, waits, waits, waits, waits))))
+                .startsWith("Keep the waiting");
+        assertThat(TestDataService.planProblem(Map.of("summary", "s", "then", " ", "steps", List.of(step)))).startsWith("then says");
     }
 
     // --- Helpers ---------------------------------------------------------------------------------------------------
@@ -675,6 +737,13 @@ class BuilderTest {
             exchange.sendResponseHeaders(200, -1);
             exchange.close();
         });
+        // First-time setup, as a preview on the demo warehouse has it: once, and no key needed.
+        java.util.concurrent.atomic.AtomicBoolean setUp = new java.util.concurrent.atomic.AtomicBoolean();
+        server.createContext("/api/session/setup", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(setUp.getAndSet(true) ? 409 : 200, -1);
+            exchange.close();
+        });
         server.createContext("/api/", exchange -> {
             String key = exchange.getRequestHeaders().getFirst(com.wms.users.PreviewMode.HEADER);
             if (!launch.key().equals(key)) {
@@ -695,6 +764,9 @@ class BuilderTest {
                 MADE.add(method + " " + path + " " + body);
                 answer = "{\"id\":\"o" + MADE.size() + "\",\"orderNumber\":\"SO-T0" + MADE.size() + "\"}";
                 status = 201;
+            } else if (method.equals("POST") && path.equals("/api/rf/picking/start")) {
+                MADE.add(method + " " + path + " " + body);
+                answer = "{\"task\":\"t1\"}";
             } else if (method.equals("POST") && path.matches("/api/orders/o\\d+/lines")) {
                 MADE.add(method + " " + path + " " + body);
                 answer = "{\"line\":1}";

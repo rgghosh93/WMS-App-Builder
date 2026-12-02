@@ -3,6 +3,7 @@ package com.wms.users;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -29,6 +30,10 @@ public class PreviewMode {
     /** Who makes test data in a preview; the records it makes say so. */
     static final DesktopUser TEST_DATA = new DesktopUser(UUID.fromString("00000000-0000-4000-8003-0000000000d7"), "TEST-DATA",
             "Test data (App Builder preview)", EnumSet.allOf(Permission.class), false);
+
+    /** The same user on a handheld: receiving, putting away, picking, packing, loading, counting, replenishing. */
+    static final DeviceUser TEST_DATA_DEVICE = new DeviceUser(TEST_DATA.id(), TEST_DATA.userCode(), TEST_DATA.displayName(),
+            EnumSet.allOf(Permission.class), TEST_DATA.facility(), List.of());
 
     private final boolean enabled;
     private final byte[] key;

@@ -38,6 +38,13 @@ class PreviewModeTest {
     }
 
     @Test
+    void theKeyDoesHandheldWorkToo() throws Exception {
+        mvc.perform(get("/api/rf/picking").header(PreviewMode.HEADER, KEY)).andExpect(status().isOk());
+        mvc.perform(get("/api/rf/picking").header(PreviewMode.HEADER, KEY + "x")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/rf/picking")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void aWrongKeyOrNoneIsNobody() throws Exception {
         mvc.perform(get("/api/orders").header(PreviewMode.HEADER, KEY + "x")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/orders")).andExpect(status().isUnauthorized());
