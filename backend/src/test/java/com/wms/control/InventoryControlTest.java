@@ -341,7 +341,9 @@ class InventoryControlTest {
     void theDeviceNeverSeesWhatIsExpected() throws Exception {
         plan(Map.of("locationId", "DC1-BK-01"));
         String seen = call(json(post("/api/rf/counts/start"), Map.of("locationId", "DC1-BK-01")), ann).andReturn().getResponse().getContentAsString();
-        assertThat(seen).doesNotContain("100").doesNotContain("SKU-CUP").doesNotContain("expected");
+        // The count's id and number are random or running, and can contain "100" by chance; what is expected can't be in them.
+        String said = seen.replaceAll("\"(id|number)\":\"[^\"]*\"", "");
+        assertThat(said).doesNotContain("100").doesNotContain("SKU-CUP").doesNotContain("expected");
     }
 
     @Test
