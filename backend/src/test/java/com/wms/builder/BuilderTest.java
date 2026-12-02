@@ -85,6 +85,7 @@ class BuilderTest {
     void freshScript() {
         llm.reset();
         SETUPS.clear();
+        MADE.clear();
         previews.useLauncher(BuilderTest::healthOnly);
     }
 
@@ -268,14 +269,29 @@ class BuilderTest {
         assertThat(running.get("state").asString()).isEqualTo("RUNNING");
         assertThat(running.get("url").asString()).matches("http://127\\.0\\.0\\.1:1809[0-4]");
         assertThat(running.get("upToDate").asBoolean()).isTrue();
-        // You are its administrator, with a password made up for it.
-        assertThat(running.at("/signIn/userCode").asString()).isEqualTo("TEST");
-        String password = running.at("/signIn/password").asString();
-        assertThat(password).matches("[a-z2-9]{4}(-[a-z2-9]{4}){3}");
-        JsonNode setUp = mapper.readTree(SETUPS.getFirst());
-        assertThat(setUp.get("userCode").asString()).isEqualTo("TEST");
-        assertThat(setUp.get("displayName").asString()).isEqualTo("Test Admin");
-        assertThat(setUp.get("password").asString()).isEqualTo(password);
+        // It runs on a copy of this WMS's data, which has its users: you sign in with your own account.
+        assertThat(running.get("data").asString()).isEqualTo("COPY");
+        assertThat(running.get("copiedAt").isNull()).isFalse();
+        assertThat(running.at("/signIn/userCode").isNull()).isTrue();
+        assertThat(running.at("/signIn/note").asString()).startsWith("Sign in with your own WMS account");
+        Path data = HOME.resolve("work").resolve(json(mvc.perform(get("/api/builder/changes/" + id)).andReturn().getResponse()
+                .getContentAsString()).at("/change/number").asString()).resolve("backend/data");
+        assertThat(data.resolve("wms.mv.db")).exists();
+        try (java.sql.Connection copy = java.sql.DriverManager.getConnection("jdbc:h2:file:" + data.resolve("wms").toAbsolutePath()
+                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH", "wms", "");
+             java.sql.ResultSet rows = copy.createStatement().executeQuery("SELECT COUNT(*) FROM builder_changes")) {
+            rows.next();
+            assertThat(rows.getLong(1)).as("the copy has what the WMS had").isPositive();
+        }
+
+        // Started again keeping its data, the copy stays; started fresh, it is copied again.
+        Files.writeString(data.resolve("kept.txt"), "test data");
+        mvc.perform(post("/api/builder/changes/" + id + "/preview").param("keepData", "true")).andExpect(status().isAccepted());
+        running(id);
+        assertThat(data.resolve("kept.txt")).exists();
+        mvc.perform(post("/api/builder/changes/" + id + "/preview")).andExpect(status().isAccepted());
+        running(id);
+        assertThat(data.resolve("kept.txt")).doesNotExist();
 
         llm.says("Nothing to change.");
         mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
@@ -284,6 +300,8 @@ class BuilderTest {
         settled(id);
         mvc.perform(post("/api/builder/changes/" + id + "/preview")).andExpect(status().isAccepted());
         mvc.perform(delete("/api/builder/changes/" + id + "/preview")).andExpect(status().isOk()).andExpect(jsonPath("$.preview").isEmpty());
+        // Stopped, the copy is deleted with it.
+        assertThat(data).doesNotExist();
     }
 
     @Test
@@ -543,6 +561,87 @@ class BuilderTest {
         assertThat(developer.at("/entries/1/blocks/1/input/path").asString()).isEqualTo("docs/gates.txt");
     }
 
+    @Test
+    void testDataIsPlannedApprovedAndMadeInThePreviewOnly() throws Exception {
+        String id = changed("docs/hello.txt", "Hello\n", "Hullo\n");
+        mvc.perform(post("/api/builder/changes/" + id + "/test-data").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"Two orders for apples\"}")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Start the preview first: test data is only ever made in a preview"));
+
+        mvc.perform(post("/api/builder/changes/" + id + "/preview")).andExpect(status().isAccepted());
+        running(id);
+
+        llm.uses(null, ScriptedLlm.call("g1", "wms_get", Map.of("path", "/api/items?q=APPLE")));
+        llm.uses("Here is the plan.", ScriptedLlm.call("p1", "propose_plan", Map.of(
+                "summary", "One order for Acme with a line of apples.",
+                "steps", List.of(
+                        Map.of("says", "Order for Acme, due yesterday", "method", "POST", "path", "/api/orders",
+                                "body", Map.of("customerName", "Acme")),
+                        Map.of("says", "A line of 5 apples on it", "method", "POST", "path", "/api/orders/{{step1.id}}/lines",
+                                "body", Map.of("itemId", "APPLE", "quantity", 5, "order", "{{step1.orderNumber}}"))))));
+        mvc.perform(post("/api/builder/changes/" + id + "/test-data").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"An order for Acme with some apples, due yesterday\"}")).andExpect(status().isAccepted());
+
+        JsonNode planned = testDataSettled(id);
+        assertThat(planned.get("state").asString()).isEqualTo("PLANNED");
+        assertThat(planned.at("/plan/summary").asString()).isEqualTo("One order for Acme with a line of apples.");
+        assertThat(planned.at("/plan/steps/1/says").asString()).isEqualTo("A line of 5 apples on it");
+        assertThat(planned.at("/plan/steps/1/request").asString()).isEqualTo("POST /api/orders/{{step1.id}}/lines");
+        assertThat(MADE).as("nothing is made before it is approved").isEmpty();
+        // It looked the item up in the preview, with the preview's key.
+        List<Llm.Request> planning = llm.requests.stream().filter(r -> r.system().equals(TestDataService.SYSTEM)).toList();
+        assertThat(planning).hasSize(2);
+        assertThat(planning.get(1).messages().getLast().blocks().getFirst().toString()).contains("APPLE");
+
+        mvc.perform(post("/api/builder/changes/" + id + "/test-data/approve")).andExpect(status().isAccepted());
+        JsonNode made = testDataSettled(id);
+        assertThat(made.get("state").asString()).isEqualTo("IDLE");
+        assertThat(MADE).hasSize(2);
+        assertThat(MADE.get(0)).isEqualTo("POST /api/orders {\"customerName\":\"Acme\"}");
+        assertThat(MADE.get(1)).startsWith("POST /api/orders/o1/lines ");
+        JsonNode line = mapper.readTree(MADE.get(1).substring("POST /api/orders/o1/lines ".length()));
+        assertThat(line.get("itemId").asString()).isEqualTo("APPLE");
+        assertThat(line.get("quantity").asInt()).isEqualTo(5);
+        assertThat(line.get("order").asString()).as("what the first step made").isEqualTo("SO-T01");
+        assertThat(made.at("/plan/steps/0/outcome").asString()).isEqualTo("DONE");
+        assertThat(made.at("/plan/steps/1/outcome").asString()).isEqualTo("DONE");
+        assertThat(made.get("notes").valueStream().map(n -> n.get("text").asString()).toList()).contains("Made all 2 steps.");
+
+        // A step the WMS refuses stops the plan there, and says why in the WMS's own words.
+        llm.uses(null, ScriptedLlm.call("p2", "propose_plan", Map.of("summary", "A pear order.", "steps", List.of(
+                Map.of("says", "An order line of pears", "method", "POST", "path", "/api/order-lines", "body", Map.of("itemId", "PEAR")),
+                Map.of("says", "Another order", "method", "POST", "path", "/api/orders", "body", Map.of())))));
+        mvc.perform(post("/api/builder/changes/" + id + "/test-data").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"Now some pears\"}")).andExpect(status().isAccepted());
+        assertThat(testDataSettled(id).get("state").asString()).isEqualTo("PLANNED");
+        mvc.perform(post("/api/builder/changes/" + id + "/test-data/approve")).andExpect(status().isAccepted());
+        JsonNode refused = testDataSettled(id);
+        assertThat(refused.get("state").asString()).isEqualTo("WAITING");
+        assertThat(refused.at("/plan/steps/0/outcome").asString()).isEqualTo("FAILED");
+        assertThat(refused.at("/plan/steps/1/outcome").asString()).isEqualTo("NOT_RUN");
+        assertThat(refused.get("notes").valueStream().map(n -> n.get("text").asString()).toList().getLast())
+                .contains("Step 1 was refused by the WMS: That item isn't active (itemId isn't active)");
+        assertThat(MADE).hasSize(2);
+
+        // Stopped, the preview's test data talk goes with it.
+        mvc.perform(delete("/api/builder/changes/" + id + "/preview")).andExpect(status().isOk());
+        mvc.perform(post("/api/builder/changes/" + id + "/test-data/approve")).andExpect(status().isConflict());
+    }
+
+    @Test
+    void aTestDataPlanOnlyMakesThings() {
+        Map<String, Object> step = Map.of("says", "x", "method", "POST", "path", "/api/orders");
+        assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(step)))).isNull();
+        assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(Map.of("says", "x", "method", "DELETE",
+                "path", "/api/orders/o1"))))).isEqualTo("Test data doesn't delete anything");
+        assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(Map.of("says", "x", "method", "POST",
+                "path", "/api/users"))))).isEqualTo("Test data doesn't touch users, sign-in or the App Builder");
+        assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(Map.of("says", "x", "method", "POST",
+                "path", "https://elsewhere/api"))))).isEqualTo("Each step's path starts with /api/");
+        assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(Map.of("says", "x", "method", "GET",
+                "path", "/api/orders"))))).startsWith("Each step's method is");
+    }
+
     // --- Helpers ---------------------------------------------------------------------------------------------------
 
     /** What the change request needs from the person signed in, if anything. */
@@ -562,17 +661,51 @@ class BuilderTest {
         return id;
     }
 
-    /** Stands in for a preview server: answers the health check on its port, and nothing else. */
-    private static PreviewManager.Handle healthOnly(Workspace workspace, int port, Path log) throws IOException {
+    /** What the stand-in preview was asked to make: method, path and body. */
+    private static final List<String> MADE = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /**
+     * Stands in for a preview server: answers its health check, says it is a preview, and acts as a small WMS for test
+     * data, but only for requests with the preview's key.
+     */
+    private static PreviewManager.Handle healthOnly(Workspace workspace, PreviewManager.Launch launch, Path log) throws IOException {
         com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
-                new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), port), 0);
+                new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), launch.port()), 0);
         server.createContext("/api/health", exchange -> {
             exchange.sendResponseHeaders(200, -1);
             exchange.close();
         });
-        server.createContext("/api/session/setup", exchange -> {
-            SETUPS.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            exchange.sendResponseHeaders(SETUPS.size() > 1 ? 409 : 200, -1);
+        server.createContext("/api/", exchange -> {
+            String key = exchange.getRequestHeaders().getFirst(com.wms.users.PreviewMode.HEADER);
+            if (!launch.key().equals(key)) {
+                exchange.sendResponseHeaders(401, -1);
+                exchange.close();
+                return;
+            }
+            String path = exchange.getRequestURI().getPath();
+            String method = exchange.getRequestMethod();
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String answer;
+            int status = 200;
+            if (path.equals("/api/preview")) {
+                answer = "{\"preview\":true}";
+            } else if (method.equals("GET") && path.equals("/api/items")) {
+                answer = "[{\"id\":\"i1\",\"itemId\":\"APPLE\"}]";
+            } else if (method.equals("POST") && path.equals("/api/orders")) {
+                MADE.add(method + " " + path + " " + body);
+                answer = "{\"id\":\"o" + MADE.size() + "\",\"orderNumber\":\"SO-T0" + MADE.size() + "\"}";
+                status = 201;
+            } else if (method.equals("POST") && path.matches("/api/orders/o\\d+/lines")) {
+                MADE.add(method + " " + path + " " + body);
+                answer = "{\"line\":1}";
+            } else {
+                answer = "{\"detail\":\"That item isn't active\",\"errors\":{\"itemId\":\"isn't active\"}}";
+                status = 400;
+            }
+            byte[] bytes = answer.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, bytes.length);
+            exchange.getResponseBody().write(bytes);
             exchange.close();
         });
         server.start();
@@ -590,6 +723,35 @@ class BuilderTest {
                 server.stop(0);
             }
         };
+    }
+
+    /** The change request's preview, once it is running. */
+    private JsonNode running(String id) throws Exception {
+        Instant until = Instant.now().plus(Duration.ofSeconds(20));
+        JsonNode preview = null;
+        while (Instant.now().isBefore(until)) {
+            preview = json(mvc.perform(get("/api/builder/changes/" + id)).andReturn().getResponse().getContentAsString()).get("preview");
+            if ("RUNNING".equals(preview.get("state").asString())) {
+                return preview;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("The preview didn't start: " + preview);
+    }
+
+    /** The change request's test data, once nothing is being worked on. */
+    private JsonNode testDataSettled(String id) throws Exception {
+        Instant until = Instant.now().plus(Duration.ofSeconds(20));
+        JsonNode testData = null;
+        while (Instant.now().isBefore(until)) {
+            testData = json(mvc.perform(get("/api/builder/changes/" + id)).andReturn().getResponse().getContentAsString()).get("testData");
+            String state = testData.get("state").asString();
+            if (!state.equals("PLANNING") && !state.equals("MAKING")) {
+                return testData;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Test data was still being worked on: " + testData);
     }
 
     /** The change request once the agent has stopped working on it. */

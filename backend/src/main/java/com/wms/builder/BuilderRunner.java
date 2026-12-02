@@ -33,13 +33,16 @@ public class BuilderRunner {
     private final BuilderSettings settings;
     private final ObjectProvider<LlmGateway> gateway;
     private final PreviewManager previews;
+    private final TestDataService testData;
     private final ExecutorService runs = Executors.newFixedThreadPool(2, Thread.ofPlatform().name("app-builder-", 1).daemon().factory());
 
-    public BuilderRunner(BuilderService service, BuilderSettings settings, ObjectProvider<LlmGateway> gateway, PreviewManager previews) {
+    public BuilderRunner(BuilderService service, BuilderSettings settings, ObjectProvider<LlmGateway> gateway, PreviewManager previews,
+                         TestDataService testData) {
         this.service = service;
         this.settings = settings;
         this.gateway = gateway;
         this.previews = previews;
+        this.testData = testData;
     }
 
     /** Nothing was being worked on before the server started, whatever was kept. */
@@ -57,11 +60,12 @@ public class BuilderRunner {
     public void begin(UUID id) {
         // The agent changes and builds the same copy a preview runs from, so its preview stops; it would be out of date anyway.
         previews.stop(id);
+        testData.forget(id);
         runs.submit(() -> work(id));
     }
 
     /** Builds and starts the change request's own copy of the WMS, to try it. */
-    public void preview(UUID id, PreviewManager.Person person) {
+    public void preview(UUID id, PreviewManager.Person person, boolean keepData) {
         service.requireEnabled();
         ChangeRequest change = service.change(id);
         BuilderService.requireOpen(change);
@@ -72,7 +76,10 @@ public class BuilderRunner {
         if (workspace == null) {
             throw ApiException.conflict("There is nothing to preview yet", Map.of());
         }
-        previews.start(id, change.getNumber(), workspace, person);
+        if (!keepData) {
+            testData.forget(id);
+        }
+        previews.start(id, change.getNumber(), workspace, person, keepData);
     }
 
     /**
@@ -82,10 +89,35 @@ public class BuilderRunner {
     public void discard(UUID id, String by, String reason) {
         boolean working = service.discard(id, by, reason);
         previews.stop(id);
+        testData.forget(id);
         if (!working) {
             // The agent's run clears up after itself when it stops.
             runs.submit(() -> clearBuilds(id));
         }
+    }
+
+    /** Someone describes test data for the change request's preview. */
+    public void testData(UUID id, String text) {
+        service.requireEnabled();
+        ChangeRequest change = service.change(id);
+        BuilderService.requireOpen(change);
+        Workspace workspace = service.existingWorkspace(change);
+        if (workspace == null) {
+            throw ApiException.conflict("There is nothing to preview yet", Map.of());
+        }
+        testData.ask(id, workspace, text);
+    }
+
+    public void approveTestData(UUID id) {
+        service.requireEnabled();
+        BuilderService.requireOpen(service.change(id));
+        testData.approve(id);
+    }
+
+    public void discardTestData(UUID id) {
+        service.requireEnabled();
+        service.change(id);
+        testData.discard(id);
     }
 
     public void reopen(UUID id) {
@@ -107,6 +139,7 @@ public class BuilderRunner {
         service.requireEnabled();
         service.change(id);
         previews.stop(id);
+        testData.forget(id);
     }
 
     /**

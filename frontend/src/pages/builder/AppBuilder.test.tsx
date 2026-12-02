@@ -54,6 +54,7 @@ function detail(working: boolean, extra: Partial<ChangeDetail> = {}): ChangeDeta
     questions: null,
     discarded: null,
     developer: true,
+    testData: null,
     ...extra,
   };
 }
@@ -94,8 +95,19 @@ beforeEach(() => {
         return json(current, 202);
       }
       if (path.endsWith('/stop')) return json(current);
+      if (path.includes('/test-data')) {
+        const testData = current.testData!;
+        if (path.endsWith('/test-data')) {
+          current = { ...current, testData: { ...testData, state: 'PLANNING', notes: [...testData.notes, { from: 'PERSON', text: String(JSON.parse(String(init.body)).text), at: '' }] } };
+        } else if (path.endsWith('/approve')) {
+          current = { ...current, testData: { ...testData, state: 'MAKING' } };
+        } else {
+          current = { ...current, testData: { ...testData, state: 'IDLE', plan: null } };
+        }
+        return json(current, 202);
+      }
       if (path.endsWith('/preview') && method === 'POST') {
-        current = detail(false, { preview: { state: 'STARTING', url: 'http://127.0.0.1:8090', upToDate: true, step: 'Building the screens', problem: null, since: '', signIn: null } });
+        current = detail(false, { preview: { state: 'STARTING', url: 'http://127.0.0.1:8090', upToDate: true, step: 'Building the screens', problem: null, since: '', signIn: null, data: 'COPY', copiedAt: null } });
         return json(current, 202);
       }
       if (path.endsWith('/preview') && method === 'DELETE') {
@@ -197,6 +209,8 @@ describe('App Builder', () => {
         problem: null,
         since: '',
         signIn: { userCode: 'BOSS', password: 'abcd-efgh-jkmn-pqrs', note: null },
+        data: 'DEMO',
+        copiedAt: null,
       },
     });
     expect(await screen.findByRole('link', { name: /127\.0\.0\.1:8090/ }, { timeout: 4000 })).toHaveAttribute('href', 'http://127.0.0.1:8090');
@@ -208,6 +222,98 @@ describe('App Builder', () => {
     await user.click(screen.getByRole('button', { name: 'Stop preview' }));
     expect(sent.at(-1)).toEqual({ method: 'DELETE', path: '/api/builder/changes/c1/preview', body: null });
     expect(await screen.findByRole('button', { name: 'Preview' })).toBeInTheDocument();
+  });
+
+  const RUNNING_COPY: ChangeDetail['preview'] = {
+    state: 'RUNNING',
+    url: 'http://127.0.0.1:8090',
+    upToDate: true,
+    step: null,
+    problem: null,
+    since: '',
+    signIn: { userCode: null, password: null, note: "Sign in with your own WMS account: this preview has a copy of the WMS's users." },
+    data: 'COPY',
+    copiedAt: '2026-11-23T10:30:00Z',
+  };
+
+  it('runs the preview on a copy of the data, and restarts it fresh or keeping its data', async () => {
+    const user = userEvent.setup();
+    current = detail(false, { preview: RUNNING_COPY, testData: { state: 'IDLE', notes: [], plan: null } });
+    show('/builder/c1');
+    expect(await screen.findByText(/running on a copy of the WMS's data, taken at/)).toBeInTheDocument();
+    expect(screen.getByText(/Sign in with your own WMS account/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Restart keeping its data' }));
+    expect(sent.at(-1)).toEqual({ method: 'POST', path: '/api/builder/changes/c1/preview?keepData=true', body: null });
+  });
+
+  it('plans test data from plain words, and makes it only once the plan is approved', async () => {
+    const user = userEvent.setup();
+    current = detail(false, { developer: false, preview: RUNNING_COPY, testData: { state: 'IDLE', notes: [], plan: null } });
+    show('/builder/c1');
+    const panel = await screen.findByRole('region', { name: 'Make test data' });
+    expect(panel).toHaveTextContent('never reaches the WMS');
+    await user.type(within(panel).getByLabelText('Describe the test data'), '3 orders for Acme due yesterday');
+    await user.click(within(panel).getByRole('button', { name: 'Plan it' }));
+    expect(sent.at(-1)).toEqual({ method: 'POST', path: '/api/builder/changes/c1/test-data', body: { text: '3 orders for Acme due yesterday' } });
+    expect(await screen.findByText('Working out what to make…')).toBeInTheDocument();
+    expect(screen.getByLabelText('Describe the test data')).toBeDisabled();
+
+    current = detail(false, {
+      developer: false,
+      preview: RUNNING_COPY,
+      testData: {
+        state: 'PLANNED',
+        notes: [{ from: 'PERSON', text: '3 orders for Acme due yesterday', at: '' }],
+        plan: {
+          summary: 'Three Acme orders due yesterday',
+          steps: [
+            { number: 1, says: 'Make order 1 for Acme', request: null, outcome: null, result: null },
+            { number: 2, says: 'Make order 2 for Acme', request: null, outcome: null, result: null },
+          ],
+        },
+      },
+    });
+    expect(await screen.findByText('Three Acme orders due yesterday', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(sent.filter((s) => s.path.endsWith('/approve'))).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Make this data' }));
+    expect(sent.at(-1)).toEqual({ method: 'POST', path: '/api/builder/changes/c1/test-data/approve', body: null });
+    expect(await screen.findByText('Making it…')).toBeInTheDocument();
+
+    current = detail(false, {
+      developer: false,
+      preview: RUNNING_COPY,
+      testData: {
+        state: 'IDLE',
+        notes: [{ from: 'PERSON', text: '3 orders for Acme due yesterday', at: '' }],
+        plan: {
+          summary: 'Three Acme orders due yesterday',
+          steps: [
+            { number: 1, says: 'Make order 1 for Acme', request: null, outcome: 'DONE', result: null },
+            { number: 2, says: 'Make order 2 for Acme', request: null, outcome: 'FAILED', result: 'HTTP 400: Acme has no such item' },
+          ],
+        },
+      },
+    });
+    expect(await screen.findByText('Refused: Acme has no such item', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByText('Make order 1 for Acme').closest('li')).toHaveClass('test-data__step--done');
+  });
+
+  it('lets a plan for test data be turned down', async () => {
+    const user = userEvent.setup();
+    current = detail(false, {
+      preview: RUNNING_COPY,
+      testData: {
+        state: 'PLANNED',
+        notes: [],
+        plan: { summary: 'One order', steps: [{ number: 1, says: 'Make an order', request: 'POST /api/orders', outcome: null, result: null }] },
+      },
+    });
+    show('/builder/c1');
+    // A developer sees how each step is made.
+    expect(await screen.findByText('POST /api/orders')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Not this' }));
+    expect(sent.at(-1)).toEqual({ method: 'POST', path: '/api/builder/changes/c1/test-data/discard', body: null });
+    await waitFor(() => expect(screen.queryByText('One order')).not.toBeInTheDocument());
   });
 
   it('accepts the change once it is confirmed', async () => {

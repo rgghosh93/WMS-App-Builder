@@ -4071,3 +4071,126 @@ a.dash-row:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- App Builder: making test data in a preview ---------- */
+
+.test-data {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.test-data__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.test-data__head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.test-data__head .muted {
+  font-size: 12.5px;
+}
+
+.test-data__notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.test-data__note {
+  align-self: flex-start;
+  max-width: 90%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  white-space: pre-wrap;
+}
+
+.test-data__note--person {
+  align-self: flex-end;
+  background: var(--accent-soft);
+}
+
+.test-data__busy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.test-data__plan {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #c9d8f0;
+  border-radius: var(--radius);
+  background: #f7faff;
+}
+
+.test-data__summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.test-data__summary svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--accent);
+}
+
+.test-data__steps {
+  margin: 0;
+  padding-left: 22px;
+}
+
+.test-data__step {
+  margin-bottom: 4px;
+}
+
+.test-data__step svg {
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+
+.test-data__step-text {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.test-data__step--done svg {
+  color: #1d6b35;
+}
+
+.test-data__step--failed svg {
+  color: #b42318;
+}
+
+.test-data__step--not_run {
+  color: var(--text-muted);
+}
+
+.test-data__why {
+  color: #b42318;
+  font-size: 13px;
+}
+
+.test-data__request {
+  font-size: 12px;
+  color: var(--text-muted);
+}

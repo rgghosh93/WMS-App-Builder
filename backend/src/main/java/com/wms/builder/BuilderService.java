@@ -29,14 +29,16 @@ public class BuilderService {
     private final BuilderSettings settings;
     private final ObjectMapper mapper;
     private final PreviewManager previews;
+    private final TestDataService testData;
 
     public BuilderService(ChangeRequestRepository changes, ChangeEntryRepository entries, BuilderSettings settings,
-                          ObjectMapper mapper, PreviewManager previews) {
+                          ObjectMapper mapper, PreviewManager previews, TestDataService testData) {
         this.changes = changes;
         this.entries = entries;
         this.settings = settings;
         this.mapper = mapper;
         this.previews = previews;
+        this.testData = testData;
     }
 
     /**
@@ -56,7 +58,7 @@ public class BuilderService {
      */
     public record Detail(Summary change, List<EntryView> entries, List<String> files, String branch, String lastProblem,
                          long inputTokens, long outputTokens, Accepted accepted, PreviewManager.View preview, Pending questions,
-                         Discarded discarded, boolean developer) {
+                         Discarded discarded, boolean developer, TestDataService.View testData) {
     }
 
     /** Who closed it, when and why. */
@@ -129,7 +131,7 @@ public class BuilderService {
         PreviewManager.View preview = previews.view(id, head);
         if (!developer && preview != null && preview.problem() != null) {
             preview = new PreviewManager.View(preview.state(), preview.url(), null, preview.upToDate(), preview.step(),
-                    "A developer can see what went wrong.", preview.since(), preview.signIn());
+                    "A developer can see what went wrong.", preview.since(), preview.signIn(), preview.data(), preview.copiedAt());
         }
         String problem = change.getLastProblem();
         if (!developer && problem != null && problem.startsWith("Something went wrong")) {
@@ -139,7 +141,7 @@ public class BuilderService {
                 developer ? change.getInputTokens() : 0, developer ? change.getOutputTokens() : 0, accepted, preview,
                 change.isWorking() || closed(change) ? null : pending(kept),
                 closed(change) ? new Discarded(change.getDiscardedAt(), change.getDiscardedBy(), change.getDiscardReason()) : null,
-                developer);
+                developer, preview == null ? null : testData.view(id, developer));
     }
 
     /** A new change request, with what the person asked for. The agent is to start on it. */

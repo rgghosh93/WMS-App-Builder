@@ -17,6 +17,8 @@ import org.springframework.stereotype.Component;
  * @param previews     a change request's own copy of the WMS can be started on this computer to try it
  * @param previewPorts the ports previews may use, like 8090-8094
  * @param githubToken  lets git fetch from and push to a GitHub source; none for a local one
+ * @param previewData  what a preview starts with: "copy", a copy of this WMS's data where it can be copied, or "demo",
+ *                     the demo warehouse
  */
 @Component
 public record BuilderSettings(
@@ -32,7 +34,8 @@ public record BuilderSettings(
         @Value("${wms.builder.checks:true}") boolean checks,
         @Value("${wms.builder.previews:true}") boolean previews,
         @Value("${wms.builder.preview-ports:8090-8094}") String previewPorts,
-        @Value("${wms.builder.github-token:}") String githubToken) {
+        @Value("${wms.builder.github-token:}") String githubToken,
+        @Value("${wms.builder.preview-data:copy}") String previewData) {
 
     /** Keeps the token out of logs and error pages. */
     @Override

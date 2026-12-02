@@ -52,7 +52,18 @@ public class PreviewManager {
      * @param problem  why it failed
      */
     public record View(State state, String url, String commit, boolean upToDate, String step, String problem, Instant since,
-                       SignIn signIn) {
+                       SignIn signIn, Data data, Instant copiedAt) {
+    }
+
+    /** What data a preview has: a copy of this WMS's, or, where that can't be copied, the demo warehouse. */
+    public enum Data { COPY, DEMO }
+
+    /** How to start a preview: its port, whether it loads the demo warehouse, and the key test data is made with. */
+    record Launch(int port, boolean demoData, String key) {
+    }
+
+    /** Where a running preview is, and its key: what making test data in it takes. Never shown to anyone. */
+    record Target(String url, String key) {
     }
 
     /**
@@ -68,7 +79,7 @@ public class PreviewManager {
 
     /** Starts the server of a checkout. Replaced in tests. */
     interface Launcher {
-        Handle start(Workspace workspace, int port, Path log) throws IOException;
+        Handle start(Workspace workspace, Launch launch, Path log) throws IOException;
     }
 
     /** A started preview server. */
@@ -79,36 +90,60 @@ public class PreviewManager {
     }
 
     private final BuilderSettings settings;
+    private final EnvironmentCopy copy;
     private final Map<UUID, Preview> previews = new ConcurrentHashMap<>();
     private final ExecutorService starting = Executors.newCachedThreadPool(Thread.ofPlatform().name("app-builder-preview-", 1).daemon().factory());
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     private Launcher launcher = PreviewManager::spring;
 
-    public PreviewManager(BuilderSettings settings) {
+    public PreviewManager(BuilderSettings settings, EnvironmentCopy copy) {
         this.settings = settings;
+        this.copy = copy;
     }
 
     void useLauncher(Launcher launcher) {
         this.launcher = launcher;
     }
 
-    /** Builds and starts the change request's copy, replacing a preview it already has. */
-    public void start(UUID id, String number, Workspace workspace, Person person) {
+    /**
+     * Builds and starts the change request's copy, replacing a preview it already has.
+     *
+     * @param keepData start on the data the preview already had, test data included, rather than a fresh copy
+     */
+    public void start(UUID id, String number, Workspace workspace, Person person, boolean keepData) {
         if (!settings.previews()) {
             throw ApiException.conflict("Previews can't be started here", Map.of());
         }
-        stop(id);
+        Preview before = previews.get(id);
+        boolean keep = keepData && before != null && before.data == Data.COPY;
+        Instant copiedAt = keep ? before.copiedAt : null;
+        stop(id, keep);
         int port = freePort();
-        Preview preview = new Preview(port, workspace.head(), settings.workdir().resolve(number + "-preview.log"), person);
+        Preview preview = new Preview(port, workspace, settings.workdir().resolve(number + "-preview.log"), person, keep, copiedAt);
         previews.put(id, preview);
-        starting.submit(() -> preview.run(workspace));
+        starting.submit(preview::run);
     }
 
+    /** Stops the preview and deletes its data: what was copied, and any test data made in it. */
     public void stop(UUID id) {
+        stop(id, false);
+    }
+
+    private void stop(UUID id, boolean keepData) {
         Preview preview = previews.remove(id);
         if (preview != null) {
             preview.stop();
+            if (!keepData) {
+                EnvironmentCopy.delete(preview.dataDir());
+            }
         }
+    }
+
+    /** Where a running preview of the change request is, to make test data in it. */
+    java.util.Optional<Target> target(UUID id) {
+        Preview preview = previews.get(id);
+        return preview == null || preview.state != State.RUNNING ? java.util.Optional.empty()
+                : java.util.Optional.of(new Target("http://127.0.0.1:" + preview.port, preview.key));
     }
 
     /** The change request's preview, if it has one; {@code head} is the change's commit now. */
@@ -118,7 +153,8 @@ public class PreviewManager {
             return null;
         }
         return new View(preview.state, preview.state == State.FAILED ? null : "http://127.0.0.1:" + preview.port, preview.commit,
-                preview.commit.equals(head), preview.step, preview.problem, preview.since, preview.signIn);
+                preview.commit.equals(head), preview.step, preview.problem, preview.since, preview.signIn, preview.data,
+                preview.copiedAt);
     }
 
     @PreDestroy
@@ -148,8 +184,14 @@ public class PreviewManager {
 
     private final class Preview {
         final int port;
+        final Workspace workspace;
         final String commit;
         final Path log;
+        /** The key test data is made with in this preview: made up for it, never shown or kept. */
+        final String key = key();
+        final boolean keepData;
+        volatile Data data;
+        volatile Instant copiedAt;
         volatile State state = State.STARTING;
         volatile String step = "Getting ready";
         volatile String problem;
@@ -159,22 +201,42 @@ public class PreviewManager {
         volatile boolean stopped;
         volatile SignIn signIn;
 
-        Preview(int port, String commit, Path log, Person person) {
+        Preview(int port, Workspace workspace, Path log, Person person, boolean keepData, Instant copiedAt) {
             this.port = port;
-            this.commit = commit;
+            this.workspace = workspace;
+            this.commit = workspace.head();
             this.log = log;
             this.person = person;
+            this.keepData = keepData;
+            this.data = keepData ? Data.COPY : null;
+            this.copiedAt = copiedAt;
         }
 
-        void run(Workspace workspace) {
+        Path dataDir() {
+            return workspace.root().resolve("backend/data");
+        }
+
+        void run() {
             try {
                 buildScreens(workspace);
-                step = "Starting the server with a fresh demo warehouse";
-                deleteTree(workspace.root().resolve("backend/data"));
+                if (!keepData) {
+                    data = Data.DEMO;
+                    if (settings.previewData().equals("copy")) {
+                        step = "Copying the WMS's data";
+                        if (copy.into(dataDir())) {
+                            data = Data.COPY;
+                            copiedAt = Instant.now();
+                        }
+                    }
+                    if (data == Data.DEMO) {
+                        deleteTree(dataDir());
+                    }
+                }
+                step = data == Data.COPY ? "Starting the server on the copy of the data" : "Starting the server with a fresh demo warehouse";
                 if (stopped) {
                     return;
                 }
-                handle = launcher.start(workspace, port, log);
+                handle = launcher.start(workspace, new Launch(port, data == Data.DEMO, key), log);
                 Instant until = Instant.now().plus(STARTING_LIMIT);
                 while (!stopped && Instant.now().isBefore(until)) {
                     if (!handle.isAlive()) {
@@ -182,8 +244,13 @@ public class PreviewManager {
                         return;
                     }
                     if (healthy()) {
-                        step = "Making your sign-in";
-                        signIn = administrator();
+                        if (data == Data.COPY) {
+                            // The copy has the WMS's users: people sign in to it as they do to the WMS.
+                            signIn = new SignIn(null, null, "Sign in with your own WMS account: this preview has a copy of the WMS's users.");
+                        } else {
+                            step = "Making your sign-in";
+                            signIn = administrator();
+                        }
                         state = State.RUNNING;
                         step = null;
                         since = Instant.now();
@@ -199,6 +266,9 @@ public class PreviewManager {
                 Thread.currentThread().interrupt();
             } catch (Workspace.Refused e) {
                 fail(e.getMessage());
+            } catch (java.sql.SQLException e) {
+                PreviewManager.log.warn("Copying the data for the preview on port {} failed", port, e);
+                fail("The WMS's data couldn't be copied for the preview: " + e.getMessage());
             } catch (IOException | RuntimeException e) {
                 PreviewManager.log.warn("Preview on port {} failed", port, e);
                 fail("The preview couldn't be started: " + e.getMessage());
@@ -295,11 +365,22 @@ public class PreviewManager {
         }
     }
 
-    /** The checkout's server through Maven, as a developer runs it, on its own port with the App Builder off. */
-    private static Handle spring(Workspace workspace, int port, Path log) throws IOException {
+    /** A key for one preview: long, random, and without characters a command line would trip over. */
+    private static String key() {
+        byte[] bytes = new byte[36];
+        new java.security.SecureRandom().nextBytes(bytes);
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    /**
+     * The checkout's server through Maven, as a developer runs it: on its own port, with the App Builder off, as a preview
+     * that test data can be made in with its key.
+     */
+    private static Handle spring(Workspace workspace, Launch launch, Path log) throws IOException {
         Files.createDirectories(log.getParent());
         ProcessBuilder builder = new ProcessBuilder(Commands.maven(workspace, "-B", "-q", "spring-boot:run",
-                "-Dspring-boot.run.arguments=--server.port=" + port + " --wms.builder.enabled=false --wms.demo-data.enabled=true"))
+                "-Dspring-boot.run.arguments=--server.port=" + launch.port() + " --wms.builder.enabled=false --wms.demo-data.enabled="
+                        + launch.demoData() + " --wms.preview.enabled=true --wms.preview.key=" + launch.key()))
                 .directory(workspace.resolve("backend").toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
         // A preview runs the change's code: it gets none of this server's secrets, and a database of its own.
         Workspace.secure(builder.environment(), false);

@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -105,8 +106,9 @@ public class BuilderController {
 
     @PostMapping("/changes/{id}/preview")
     public ResponseEntity<BuilderService.Detail> preview(@PathVariable UUID id,
+                                                         @RequestParam(defaultValue = "false") boolean keepData,
                                                          @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
-        runner.preview(id, new PreviewManager.Person(user.userCode(), user.displayName()));
+        runner.preview(id, new PreviewManager.Person(user.userCode(), user.displayName()), keepData);
         return ResponseEntity.accepted().body(service.detail(id, developer(user)));
     }
 
@@ -130,6 +132,27 @@ public class BuilderController {
     @PostMapping("/changes/{id}/reopen")
     public BuilderService.Detail reopen(@PathVariable UUID id, @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
         runner.reopen(id);
+        return service.detail(id, developer(user));
+    }
+
+    /** Someone describes test data they want in the change request's preview. */
+    @PostMapping("/changes/{id}/test-data")
+    public ResponseEntity<BuilderService.Detail> testData(@PathVariable UUID id, @Valid @RequestBody Say say,
+                                                          @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
+        runner.testData(id, say.text());
+        return ResponseEntity.accepted().body(service.detail(id, developer(user)));
+    }
+
+    @PostMapping("/changes/{id}/test-data/approve")
+    public ResponseEntity<BuilderService.Detail> approveTestData(@PathVariable UUID id,
+                                                                 @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
+        runner.approveTestData(id);
+        return ResponseEntity.accepted().body(service.detail(id, developer(user)));
+    }
+
+    @PostMapping("/changes/{id}/test-data/discard")
+    public BuilderService.Detail discardTestData(@PathVariable UUID id, @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
+        runner.discardTestData(id);
         return service.detail(id, developer(user));
     }
 

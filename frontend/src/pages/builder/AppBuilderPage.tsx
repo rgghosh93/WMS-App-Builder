@@ -4,6 +4,9 @@ import { Archive, CheckCircle2, Hammer, ExternalLink, MessageCircleQuestion, Pla
 import {
   acceptChange,
   answerQuestions,
+  approveTestData,
+  askTestData,
+  discardTestData,
   discardChange,
   reopenChange,
   builderStatus,
@@ -23,6 +26,7 @@ import {
 } from '../../api/builder';
 import { errorMessage } from '../../api/http';
 import { QuestionsModal } from './QuestionsModal';
+import { TestDataPanel } from './TestDataPanel';
 import { BUILDER_SEEN } from './NotificationBell';
 import { RichText } from './RichText';
 import { readReport, SummaryCard } from './ChangeSummary';
@@ -223,7 +227,8 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
   }, [load]);
 
   const working = detail?.change.working ?? false;
-  const previewStarting = detail?.preview?.state === 'STARTING';
+  const previewStarting =
+    detail?.preview?.state === 'STARTING' || detail?.testData?.state === 'PLANNING' || detail?.testData?.state === 'MAKING';
   useEffect(() => {
     if (!working && !previewStarting) return;
     const handle = setInterval(() => load(), POLL_MS);
@@ -353,7 +358,25 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
       )}
       {detail.accepted && <AcceptedNote detail={detail} />}
       {detail.preview && (
-        <PreviewPanel detail={detail} onRestart={() => act(() => startPreview(id))} onStop={() => act(() => stopPreview(id))} />
+        <PreviewPanel
+          detail={detail}
+          onRestart={(keepData) => act(() => startPreview(id, keepData))}
+          onStop={() => act(() => stopPreview(id))}
+          onTestData={{
+            ask: async (text) => {
+              try {
+                setDetail(await askTestData(id, text));
+                setSendError(null);
+                return true;
+              } catch (e) {
+                setSendError(errorMessage(e));
+                return false;
+              }
+            },
+            approve: () => act(() => approveTestData(id)),
+            discard: () => act(() => discardTestData(id)),
+          }}
+        />
       )}
 
       <ol className="builder__entries" aria-label="Conversation">
@@ -620,9 +643,20 @@ function AcceptedNote({ detail }: { detail: ChangeDetail }) {
   );
 }
 
-function PreviewPanel({ detail, onRestart, onStop }: { detail: ChangeDetail; onRestart: () => void; onStop: () => void }) {
+function PreviewPanel({
+  detail,
+  onRestart,
+  onStop,
+  onTestData,
+}: {
+  detail: ChangeDetail;
+  onRestart: (keepData: boolean) => void;
+  onStop: () => void;
+  onTestData: { ask: (text: string) => Promise<boolean>; approve: () => void; discard: () => void };
+}) {
   const preview = detail.preview!;
   const busy = detail.change.working;
+  const copied = preview.data === 'COPY';
   return (
     <section className={`preview preview--${preview.state.toLowerCase()}`} aria-label="Preview">
       {preview.state === 'STARTING' && (
@@ -633,7 +667,11 @@ function PreviewPanel({ detail, onRestart, onStop }: { detail: ChangeDetail; onR
       )}
       {preview.state === 'RUNNING' && (
         <p>
-          The preview is running with its own demo warehouse:{' '}
+          {copied
+            ? `The preview is running on a copy of the WMS's data, taken at ${
+                preview.copiedAt ? new Date(preview.copiedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'its start'
+              }:`
+            : "The preview is running with the demo warehouse, because this WMS's data can't be copied here:"}{' '}
           <a href={preview.url ?? undefined} target="_blank" rel="noreferrer">
             {preview.url} <ExternalLink size={14} aria-hidden="true" />
           </a>
@@ -643,6 +681,15 @@ function PreviewPanel({ detail, onRestart, onStop }: { detail: ChangeDetail; onR
         </p>
       )}
       {preview.state === 'RUNNING' && preview.signIn && <PreviewSignIn signIn={preview.signIn} />}
+      {preview.state === 'RUNNING' && detail.testData && (
+        <TestDataPanel
+          testData={detail.testData}
+          developer={detail.developer}
+          onAsk={onTestData.ask}
+          onApprove={onTestData.approve}
+          onDiscard={onTestData.discard}
+        />
+      )}
       {preview.state === 'FAILED' && (
         <div role="alert">
           <p>The preview couldn't start.</p>
@@ -651,9 +698,15 @@ function PreviewPanel({ detail, onRestart, onStop }: { detail: ChangeDetail; onR
       )}
       <div className="button-row">
         {preview.state !== 'STARTING' && (
-          <button type="button" className="button" onClick={onRestart} disabled={busy}>
+          <button type="button" className="button" onClick={() => onRestart(false)} disabled={busy}>
             <Play size={14} aria-hidden="true" />
-            {preview.state === 'FAILED' ? 'Try again' : 'Restart'}
+            {preview.state === 'FAILED' ? 'Try again' : copied ? 'Restart with fresh data' : 'Restart'}
+          </button>
+        )}
+        {preview.state === 'RUNNING' && copied && (
+          <button type="button" className="button" onClick={() => onRestart(true)} disabled={busy}>
+            <Play size={14} aria-hidden="true" />
+            Restart keeping its data
           </button>
         )}
         <button type="button" className="button" onClick={onStop}>

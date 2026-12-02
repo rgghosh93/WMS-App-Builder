@@ -31,10 +31,12 @@ public class AccessConfig implements WebMvcConfigurer {
 
     private final DeviceSessionService devices;
     private final DesktopSessionService desktop;
+    private final PreviewMode preview;
 
-    public AccessConfig(DeviceSessionService devices, DesktopSessionService desktop) {
+    public AccessConfig(DeviceSessionService devices, DesktopSessionService desktop, PreviewMode preview) {
         this.devices = devices;
         this.desktop = desktop;
+        this.preview = preview;
     }
 
     @Override
@@ -77,7 +79,9 @@ public class AccessConfig implements WebMvcConfigurer {
         @Override
         public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
             // Already known when the server itself says who this is; a client can't set attributes.
+            // In an App Builder preview, the App Builder makes test data as a user of its own; nowhere else.
             DesktopUser user = request.getAttribute(DesktopUser.ATTRIBUTE) instanceof DesktopUser known ? known
+                    : preview.makesTestData(request) ? PreviewMode.TEST_DATA
                     : desktop.find(cookie(request, DesktopSessionController.COOKIE)).orElseThrow(AccessConfig::signInFirst);
             if (user.mustChangePassword()) {
                 throw new ApiException(HttpStatus.FORBIDDEN, "Choose a new password first", Map.of("mustChangePassword", "choose a new password"));

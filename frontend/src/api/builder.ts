@@ -26,6 +26,28 @@ export interface Preview {
   since: string;
   /** The administrator made for whoever started it, in its own throwaway database. */
   signIn: { userCode: string | null; password: string | null; note: string | null } | null;
+  /** COPY: a copy of this WMS's data. DEMO: the demo warehouse, where the data can't be copied. */
+  data: 'COPY' | 'DEMO' | null;
+  /** When the data was copied. */
+  copiedAt: string | null;
+}
+
+export interface TestDataStep {
+  number: number;
+  /** What it makes, in plain words. */
+  says: string;
+  /** For developers: how it is made, like "POST /api/orders". */
+  request: string | null;
+  outcome: 'WAITING' | 'DONE' | 'FAILED' | 'NOT_RUN' | null;
+  /** Why it was refused, or for developers what came back. */
+  result: string | null;
+}
+
+/** Making test data in the preview: the conversation about it, and the plan. */
+export interface TestData {
+  state: 'IDLE' | 'PLANNING' | 'PLANNED' | 'MAKING' | 'WAITING';
+  notes: { from: 'PERSON' | 'AGENT'; text: string; at: string }[];
+  plan: { summary: string; steps: TestDataStep[] } | null;
 }
 
 /** A question the agent asks before building. */
@@ -109,6 +131,8 @@ export interface ChangeDetail {
    * and the conversation is in business terms only.
    */
   developer: boolean;
+  /** Making test data in the running preview; none without a preview. */
+  testData: TestData | null;
 }
 
 /** Something a change request you asked for needs from you. */
@@ -170,8 +194,21 @@ export function acceptChange(id: string): Promise<ChangeDetail> {
   return request(`/api/builder/changes/${id}/accept`, { method: 'POST' });
 }
 
-export function startPreview(id: string): Promise<ChangeDetail> {
-  return request(`/api/builder/changes/${id}/preview`, { method: 'POST' });
+/** @param keepData start again on the data the preview has, test data included, rather than a fresh copy */
+export function startPreview(id: string, keepData = false): Promise<ChangeDetail> {
+  return request(`/api/builder/changes/${id}/preview${keepData ? '?keepData=true' : ''}`, { method: 'POST' });
+}
+
+export function askTestData(id: string, text: string): Promise<ChangeDetail> {
+  return request(`/api/builder/changes/${id}/test-data`, { method: 'POST', body: JSON.stringify({ text }) });
+}
+
+export function approveTestData(id: string): Promise<ChangeDetail> {
+  return request(`/api/builder/changes/${id}/test-data/approve`, { method: 'POST' });
+}
+
+export function discardTestData(id: string): Promise<ChangeDetail> {
+  return request(`/api/builder/changes/${id}/test-data/discard`, { method: 'POST' });
 }
 
 export function stopPreview(id: string): Promise<ChangeDetail> {
