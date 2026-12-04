@@ -56,6 +56,7 @@ class BuilderTest {
     @Autowired private ScriptedLlm llm;
     @Autowired private PreviewManager previews;
     @Autowired private TestDataService testData;
+    @Autowired private RegressionTests regression;
 
     @TestConfiguration
     static class Script {
@@ -75,6 +76,11 @@ class BuilderTest {
         Files.writeString(SOURCE.resolve("docs/doors.txt"), "Door 1\n");
         Files.writeString(SOURCE.resolve("docs/accept.txt"), "Hello\n");
         Files.writeString(SOURCE.resolve("docs/gates.txt"), "Door 1\n");
+        // A server and screens, for the regression tests to run on.
+        Files.createDirectories(SOURCE.resolve("backend"));
+        Files.writeString(SOURCE.resolve("backend/README.txt"), "The server\n");
+        Files.createDirectories(SOURCE.resolve("frontend"));
+        Files.writeString(SOURCE.resolve("frontend/README.txt"), "The screens\n");
         git(SOURCE, "-c", "user.name=t", "-c", "user.email=t@t", "add", "--all");
         git(SOURCE, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "start");
         git(SOURCE, "branch", "builder");
@@ -758,6 +764,115 @@ class BuilderTest {
     }
 
     @Test
+    void regressionTestsRunOnlyWhenAskedAndSayWhatBroke() throws Exception {
+        String id = changed("docs/hello.txt", "Hello\n", "Howdy\n");
+        assertThat(json(mvc.perform(get("/api/builder/changes/" + id)).andReturn().getResponse().getContentAsString())
+                .get("regression").isNull()).as("nothing runs unless asked").isTrue();
+
+        // A server test breaks; the screens' tests pass.
+        List<String> copies = new java.util.concurrent.CopyOnWriteArrayList<>();
+        regression.useRunner(new RegressionTests.Runner() {
+            @Override
+            public Workspace.Result server(Workspace workspace, Path copy) {
+                try {
+                    copies.add(Files.readString(copy.resolve("docs/hello.txt")));
+                    Path reports = Files.createDirectories(copy.resolve("backend/target/surefire-reports"));
+                    Files.writeString(reports.resolve("com.wms.outbound.PickingTest.txt"),
+                            "Tests run: 25, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 4.8 s <<< FAILURE! -- in PickingTest\n");
+                    Files.writeString(reports.resolve("com.wms.inbound.ReceivingTest.txt"),
+                            "Tests run: 23, Failures: 0, Errors: 0, Skipped: 1, Time elapsed: 3.4 s -- in ReceivingTest\n");
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+                return new Workspace.Result(1, "[ERROR] Failures:\n[ERROR]   PickingTest.aShortPickIsReported:212 expected 2 but was 3\n"
+                        + "[ERROR] Tests run: 48, Failures: 1, Errors: 0, Skipped: 1\n");
+            }
+
+            @Override
+            public Workspace.Result screens(Workspace workspace) {
+                return new Workspace.Result(0, " Test Files  2 passed (2)\n      Tests  12 passed (12)\n");
+            }
+        });
+        mvc.perform(post("/api/builder/changes/" + id + "/regression")).andExpect(status().isAccepted());
+        JsonNode failed = testsSettled(id);
+        assertThat(failed.get("state").asString()).isEqualTo("FAILED");
+        assertThat(failed.get("upToDate").asBoolean()).isTrue();
+        assertThat(failed.at("/server/passed").asInt()).isEqualTo(46);
+        assertThat(failed.at("/server/failed").asInt()).isEqualTo(1);
+        assertThat(failed.at("/server/failures/0").asString()).isEqualTo("PickingTest.aShortPickIsReported");
+        assertThat(failed.at("/server/output").asString()).contains("expected 2 but was 3");
+        assertThat(failed.at("/screens/passed").asInt()).isEqualTo(12);
+        assertThat(copies).as("the tests ran on the change, in a copy of its own").containsExactly("Howdy\nfrom the WMS\n");
+        String number = json(mvc.perform(get("/api/builder/changes/" + id)).andReturn().getResponse().getContentAsString())
+                .at("/change/number").asString();
+        assertThat(HOME.resolve("work").resolve(number + "-tests")).as("the copy is gone afterwards").doesNotExist();
+        assertThat(mine(id).get("kind").asString()).isEqualTo("TESTS_FAILED");
+
+        // Someone who isn't a developer sees which part of the WMS broke, not the test.
+        com.wms.users.DesktopUser analyst = new com.wms.users.DesktopUser(java.util.UUID.randomUUID(), "ANNA", "Anna Analyst",
+                java.util.Set.of(com.wms.users.Permission.DESKTOP, com.wms.users.Permission.APP_BUILDER), false);
+        JsonNode plain = json(mvc.perform(get("/api/builder/changes/" + id).requestAttr(com.wms.users.DesktopUser.ATTRIBUTE, analyst))
+                .andReturn().getResponse().getContentAsString()).get("regression");
+        assertThat(plain.at("/server/failures/0").asString()).isEqualTo("picking");
+        assertThat(plain.at("/server/output").isNull()).isTrue();
+
+        // Run again once fixed: they pass. While they run, asking again is refused.
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        regression.useRunner(new RegressionTests.Runner() {
+            @Override
+            public Workspace.Result server(Workspace workspace, Path copy) {
+                await(release);
+                return new Workspace.Result(0, "");
+            }
+
+            @Override
+            public Workspace.Result screens(Workspace workspace) {
+                return new Workspace.Result(0, "      Tests  12 passed (12)\n");
+            }
+        });
+        mvc.perform(post("/api/builder/changes/" + id + "/regression")).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.regression.state").value("RUNNING"));
+        mvc.perform(post("/api/builder/changes/" + id + "/regression")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("The regression tests are already running"));
+        release.countDown();
+        JsonNode passed = testsSettled(id);
+        assertThat(passed.get("state").asString()).isEqualTo("PASSED");
+        assertThat(mine(id).get("kind").asString()).isEqualTo("TESTS_PASSED");
+
+        // The agent changes it again: the result is for the change as it was.
+        llm.uses(null, ScriptedLlm.call("x1", "edit_file", Map.of("path", "docs/hello.txt", "old_text", "Howdy\n", "new_text", "Hiya\n")));
+        llm.uses(null, ScriptedLlm.call("x2", "report_change", SUMMARY));
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"Hiya instead\"}")).andExpect(status().isAccepted());
+        assertThat(settled(id).at("/regression/upToDate").asBoolean()).isFalse();
+    }
+
+    @Test
+    void regressionResultsAreReadFromWhatTheTestsPrint() {
+        RegressionTests.Part server = RegressionTests.serverPart(new Workspace.Result(1,
+                "[INFO] Results:\n[ERROR] Failures: \n[ERROR]   InventoryControlTest.theDeviceNeverSeesWhatIsExpected:344 \n"
+                        + "[ERROR]   BuilderTest.aPreviewRunsTheChangeUntilTheAgentWorksOnItAgain:279 \n[ERROR] Tests run: 372, Failures: 2"),
+                "Tests run: 200, Failures: 1, Errors: 0, Skipped: 0\nTests run: 172, Failures: 0, Errors: 1, Skipped: 2\n");
+        assertThat(server.passed()).isEqualTo(368);
+        assertThat(server.failed()).isEqualTo(2);
+        assertThat(server.failures()).containsExactly("InventoryControlTest.theDeviceNeverSeesWhatIsExpected",
+                "BuilderTest.aPreviewRunsTheChangeUntilTheAgentWorksOnItAgain");
+        assertThat(RegressionTests.serverPart(new Workspace.Result(1, "[ERROR] COMPILATION ERROR"), "").failures())
+                .containsExactly("The server didn't build");
+
+        RegressionTests.Part screens = RegressionTests.screenPart(new Workspace.Result(1,
+                "\u001B[31m FAIL \u001B[39m src/pages/rf/RfApp.test.tsx > Picking > refuses a unit bigger than what is left\n"
+                        + " FAIL  src/pages/rf/RfApp.test.tsx > Picking > refuses a unit bigger than what is left\n"
+                        + "\u001B[2m Test Files \u001B[22m 1 failed | 32 passed (33)\n\u001B[2m      Tests \u001B[22m 1 failed | 283 passed (284)\n"));
+        assertThat(screens.passed()).isEqualTo(283);
+        assertThat(screens.failed()).isEqualTo(1);
+        assertThat(screens.failures()).containsExactly("src/pages/rf/RfApp.test.tsx > Picking > refuses a unit bigger than what is left");
+        assertThat(RegressionTests.screenPart(new Workspace.Result(2, "TYPE CHECK FAILED\nsrc/x.ts(1,1): error")).failures())
+                .containsExactly("The screens don't type-check");
+        assertThat(RegressionTests.screenPart(new Workspace.Result(0, "      Tests  287 passed (287)")).passed()).isEqualTo(287);
+    }
+
+    @Test
     void aTestDataPlanOnlyMakesThings() {
         Map<String, Object> step = Map.of("says", "x", "method", "POST", "path", "/api/orders");
         assertThat(TestDataService.planProblem(Map.of("summary", "s", "steps", List.of(step)))).isNull();
@@ -896,6 +1011,20 @@ class BuilderTest {
             Thread.sleep(100);
         }
         throw new AssertionError("The preview didn't start: " + preview);
+    }
+
+    /** The change request's regression tests, once they have finished. */
+    private JsonNode testsSettled(String id) throws Exception {
+        Instant until = Instant.now().plus(Duration.ofSeconds(20));
+        JsonNode tests = null;
+        while (Instant.now().isBefore(until)) {
+            tests = json(mvc.perform(get("/api/builder/changes/" + id)).andReturn().getResponse().getContentAsString()).get("regression");
+            if (tests != null && !tests.isNull() && !"RUNNING".equals(tests.get("state").asString())) {
+                return tests;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("The regression tests were still running: " + tests);
     }
 
     /** The change request's test data, once nothing is being worked on. */

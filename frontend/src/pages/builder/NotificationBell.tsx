@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertTriangle, Bell, CheckCircle2, MessageCircleQuestion } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCircle2, FlaskConical, MessageCircleQuestion, ShieldAlert } from 'lucide-react';
 import { builderNotifications, type BuilderNotification } from '../../api/builder';
 import { ApiError } from '../../api/http';
 
@@ -13,12 +13,16 @@ const ICON = {
   FINISHED: CheckCircle2,
   QUESTIONS: MessageCircleQuestion,
   PROBLEM: AlertTriangle,
+  TESTS_PASSED: FlaskConical,
+  TESTS_FAILED: ShieldAlert,
 };
 
 const HEADLINE = {
   FINISHED: 'Finished',
   QUESTIONS: 'Needs your answers',
   PROBLEM: 'Stopped',
+  TESTS_PASSED: 'Regression tests passed',
+  TESTS_FAILED: 'Regression tests failed',
 };
 
 function canNotify(): boolean {

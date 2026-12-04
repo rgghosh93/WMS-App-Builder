@@ -36,7 +36,20 @@ public class ChangeRequest {
         /** The agent is waiting for answers to its questions. */
         QUESTIONS,
         /** The agent stopped without finishing. */
-        PROBLEM
+        PROBLEM,
+        /** The regression tests someone asked for passed. */
+        TESTS_PASSED,
+        /** The regression tests someone asked for found something broken. */
+        TESTS_FAILED
+    }
+
+    /** Where the regression tests are, once someone has asked for them. */
+    public enum TestsState {
+        RUNNING,
+        PASSED,
+        FAILED,
+        /** They didn't finish: the App Builder stopped while they ran. */
+        STOPPED
     }
 
     @Id
@@ -106,6 +119,27 @@ public class ChangeRequest {
     @Column(name = "attention_at")
     private Instant attentionAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "tests_state", length = 20)
+    private TestsState testsState;
+
+    /** The change's commit the tests ran on. */
+    @Column(name = "tests_commit", length = 64)
+    private String testsCommit;
+
+    @Column(name = "tests_started_by", length = 40)
+    private String testsStartedBy;
+
+    @Column(name = "tests_started_at")
+    private Instant testsStartedAt;
+
+    @Column(name = "tests_finished_at")
+    private Instant testsFinishedAt;
+
+    /** What came of them, as JSON. */
+    @Column(name = "tests_report")
+    private String testsReport;
+
     protected ChangeRequest() {
         // for JPA
     }
@@ -142,4 +176,10 @@ public class ChangeRequest {
     public String getDiscardReason() { return discardReason; }
     public Attention getAttention() { return attention; }
     public Instant getAttentionAt() { return attentionAt; }
+    public TestsState getTestsState() { return testsState; }
+    public String getTestsCommit() { return testsCommit; }
+    public String getTestsStartedBy() { return testsStartedBy; }
+    public Instant getTestsStartedAt() { return testsStartedAt; }
+    public Instant getTestsFinishedAt() { return testsFinishedAt; }
+    public String getTestsReport() { return testsReport; }
 }

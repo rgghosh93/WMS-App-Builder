@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Archive, CheckCircle2, Database, ExternalLink, Hammer, MessageCircleQuestion, Play, Plus, RotateCcw, Send, Square } from 'lucide-react';
+import { Archive, CheckCircle2, Database, ExternalLink, FlaskConical, Hammer, MessageCircleQuestion, Play, Plus, RotateCcw, Send, ShieldAlert, Square } from 'lucide-react';
 import {
   acceptChange,
   answerQuestions,
@@ -11,6 +11,7 @@ import {
   listChanges,
   markSeen,
   sayToAgent,
+  startRegression,
   startChange,
   startPreview,
   stopAgent,
@@ -18,6 +19,7 @@ import {
   type Block,
   type BuilderStatus,
   type ChangeDetail,
+  type Regression,
   type ChangeSummary,
   type Entry,
 } from '../../api/builder';
@@ -224,7 +226,7 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
 
   const working = detail?.change.working ?? false;
   const previewStarting =
-    detail?.preview?.state === 'STARTING';
+    detail?.preview?.state === 'STARTING' || detail?.regression?.state === 'RUNNING';
   useEffect(() => {
     if (!working && !previewStarting) return;
     const handle = setInterval(() => load(), POLL_MS);
@@ -312,6 +314,7 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
             status={status}
             onPreview={() => act(() => startPreview(id))}
             onAccept={() => act(() => acceptChange(id), onChanged)}
+            onRegression={() => act(() => startRegression(id))}
             onDiscard={(reason) => act(() => discardChange(id, reason), onChanged)}
           />
         )}
@@ -353,6 +356,13 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
         </>
       )}
       {detail.accepted && <AcceptedNote detail={detail} />}
+      {detail.regression && (
+        <RegressionPanel
+          detail={detail}
+          onRun={() => act(() => startRegression(id))}
+          onFix={() => act(() => sayToAgent(id, fixRequest(detail.regression!)))}
+        />
+      )}
       {detail.preview && (
         <PreviewPanel
           detail={detail}
@@ -504,12 +514,14 @@ function ChangeActions({
   status,
   onPreview,
   onAccept,
+  onRegression,
   onDiscard,
 }: {
   detail: ChangeDetail;
   status: BuilderStatus | null;
   onPreview: () => void;
   onAccept: () => Promise<void>;
+  onRegression: () => Promise<void>;
   onDiscard: (reason: string | null) => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -521,6 +533,9 @@ function ChangeActions({
   const nothing = detail.files.length === 0;
   const acceptedAsIs = detail.accepted?.upToDate ?? false;
   const into = status?.acceptBranch ?? 'builder';
+  const tests = detail.regression;
+  const testing = tests?.state === 'RUNNING';
+  const testsCount = tests?.upToDate && (tests.state === 'PASSED' || tests.state === 'FAILED') ? tests.state : null;
 
   if (discarding) {
     return (
@@ -566,13 +581,40 @@ function ChangeActions({
           Accepting puts this change into <strong>{into}</strong>, which everyone trying changes uses. It isn't released to the
           base WMS.
         </p>
+        {testsCount === 'PASSED' && <p className="builder__tests-ok">The regression tests passed on this change.</p>}
+        {testsCount === 'FAILED' && (
+          <p className="builder__tests-bad">The regression tests found something broken. Accepting puts it into {into} anyway.</p>
+        )}
+        {testsCount === null && (
+          <p>
+            <strong>Run the regression tests first?</strong> They run every server and screen test on this change, not just the
+            ones the agent ran, to catch anything it broke elsewhere in the WMS. They take about 5 to 10 minutes in the
+            background, and you'll get an alert when they finish. Then accept it.
+          </p>
+        )}
         <div className="button-row">
           <button type="button" className="button" onClick={() => setConfirming(false)} disabled={accepting}>
             Cancel
           </button>
+          {testsCount === null && (
+            <button
+              type="button"
+              className="button button--primary"
+              disabled={accepting}
+              onClick={async () => {
+                setAccepting(true);
+                await onRegression();
+                setAccepting(false);
+                setConfirming(false);
+              }}
+            >
+              <FlaskConical size={16} aria-hidden="true" />
+              Run regression tests
+            </button>
+          )}
           <button
             type="button"
-            className="button button--primary"
+            className={testsCount === 'PASSED' ? 'button button--primary' : testsCount === 'FAILED' ? 'button button--danger' : 'button'}
             disabled={accepting}
             onClick={async () => {
               setAccepting(true);
@@ -581,7 +623,13 @@ function ChangeActions({
               setConfirming(false);
             }}
           >
-            {accepting ? 'Accepting…' : 'Accept change'}
+            {accepting
+              ? 'Accepting…'
+              : testsCount === 'PASSED'
+                ? 'Accept change'
+                : testsCount === 'FAILED'
+                  ? 'Accept anyway'
+                  : 'Accept without them'}
           </button>
         </div>
       </div>
@@ -604,13 +652,128 @@ function ChangeActions({
         type="button"
         className="button button--primary"
         onClick={() => setConfirming(true)}
-        disabled={busy || nothing || acceptedAsIs}
-        title={nothing ? 'The agent hasn’t changed anything yet' : acceptedAsIs ? 'Already accepted as it is' : undefined}
+        disabled={busy || nothing || acceptedAsIs || testing}
+        title={
+          nothing
+            ? 'The agent hasn’t changed anything yet'
+            : acceptedAsIs
+              ? 'Already accepted as it is'
+              : testing
+                ? 'Wait for the regression tests to finish'
+                : undefined
+        }
       >
         <CheckCircle2 size={16} aria-hidden="true" />
         {detail.accepted && !acceptedAsIs ? 'Accept again' : 'Accept'}
       </button>
     </div>
+  );
+}
+
+/** What the agent is asked when the regression tests found something broken. */
+function fixRequest(tests: Regression): string {
+  const parts: string[] = [];
+  for (const [name, part] of [
+    ['server', tests.server],
+    ['screen', tests.screens],
+  ] as const) {
+    if (part && part.failed > 0) {
+      parts.push(`${part.failed} ${name} test${part.failed === 1 ? '' : 's'} failed: ${part.failures.join('; ') || 'see the test run'}.`);
+      if (part.output) parts.push(part.output);
+    }
+  }
+  return (
+    'The regression tests found something broken. Find out why and fix it, then run the server and screen checks in full ' +
+    'to make sure everything passes.\n\n' +
+    parts.join('\n\n')
+  );
+}
+
+function plural(n: number, one: string): string {
+  return `${n} ${one}${n === 1 ? '' : 's'}`;
+}
+
+/** The regression tests on the change: running, passed, or what broke, with what to do next. */
+function RegressionPanel({ detail, onRun, onFix }: { detail: ChangeDetail; onRun: () => void; onFix: () => void }) {
+  const tests = detail.regression!;
+  const busy = detail.change.working;
+  const parts = [
+    ['Server', tests.server],
+    ['Screens', tests.screens],
+  ] as const;
+  const counted = parts.filter(([, p]) => p !== null);
+  const at = (when: string | null) => (when ? new Date(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
+  return (
+    <section className={`regression regression--${tests.state.toLowerCase()}`} aria-label="Regression tests">
+      {tests.state === 'RUNNING' && (
+        <p role="status">
+          <span className="builder__dot" aria-hidden="true" /> The regression tests are running on this change: every server and
+          screen test. {tests.startedBy} started them at {at(tests.startedAt)}. They take about 5 to 10 minutes; you can leave this
+          page, and you'll get an alert when they finish.
+        </p>
+      )}
+      {tests.state === 'PASSED' && (
+        <p>
+          <FlaskConical size={16} aria-hidden="true" /> The regression tests passed at {at(tests.finishedAt)}:{' '}
+          {counted.map(([name, p]) => `${name.toLowerCase()} ${plural(p!.passed, 'check')}`).join(' and ')}.
+        </p>
+      )}
+      {tests.state === 'FAILED' && (
+        <>
+          <p>
+            <ShieldAlert size={16} aria-hidden="true" /> The regression tests found something broken at {at(tests.finishedAt)}.
+          </p>
+          <ul className="regression__parts">
+            {counted.map(([name, p]) => (
+              <li key={name}>
+                <strong>{name}:</strong> {plural(p!.passed, 'check')} passed
+                {p!.failed > 0 && (
+                  <>
+                    , {p!.failed} failed
+                    {p!.failures.length > 0 &&
+                      (detail.developer ? (
+                        <ul className="regression__failures">
+                          {p!.failures.map((f) => (
+                            <li key={f}>
+                              <code>{f}</code>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <> in {p!.failures.join(', ')}</>
+                      ))}
+                  </>
+                )}
+                {detail.developer && p!.output && (
+                  <details>
+                    <summary>What the tests printed</summary>
+                    <pre className="step__output">{p!.output}</pre>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {tests.state === 'STOPPED' && <p>The regression tests didn't finish: the App Builder stopped while they ran.</p>}
+      {tests.state !== 'RUNNING' && !tests.upToDate && (
+        <p className="builder__stale">The change has changed since they ran, so this is for the change as it was.</p>
+      )}
+      {tests.state !== 'RUNNING' && (
+        <div className="button-row">
+          {tests.state === 'FAILED' && tests.upToDate && (
+            <button type="button" className="button button--primary" onClick={onFix} disabled={busy}>
+              <Hammer size={16} aria-hidden="true" />
+              Ask the agent to fix it
+            </button>
+          )}
+          <button type="button" className="button" onClick={onRun} disabled={busy}>
+            <FlaskConical size={16} aria-hidden="true" />
+            Run them again
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 

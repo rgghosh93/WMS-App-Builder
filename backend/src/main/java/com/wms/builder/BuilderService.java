@@ -58,7 +58,8 @@ public class BuilderService {
      */
     public record Detail(Summary change, List<EntryView> entries, List<String> files, String branch, String lastProblem,
                          long inputTokens, long outputTokens, Accepted accepted, PreviewManager.View preview, Pending questions,
-                         Discarded discarded, boolean developer, TestDataService.View testData) {
+                         Discarded discarded, boolean developer, TestDataService.View testData,
+                         RegressionTests.View regression) {
     }
 
     /** Who closed it, when and why. */
@@ -141,7 +142,8 @@ public class BuilderService {
                 developer ? change.getInputTokens() : 0, developer ? change.getOutputTokens() : 0, accepted, preview,
                 change.isWorking() || closed(change) ? null : pending(kept),
                 closed(change) ? new Discarded(change.getDiscardedAt(), change.getDiscardedBy(), change.getDiscardReason()) : null,
-                developer, preview == null ? null : testData.view(id, developer));
+                developer, preview == null ? null : testData.view(id, developer),
+                RegressionTests.view(change, head, developer, mapper));
     }
 
     /** A new change request, with what the person asked for. The agent is to start on it. */
@@ -283,6 +285,8 @@ public class BuilderService {
                     case FINISHED -> "The agent has finished. Have a look at what it did.";
                     case QUESTIONS -> "The agent has questions for you before it builds anything.";
                     case PROBLEM -> c.getLastProblem() == null ? "The agent stopped without finishing." : c.getLastProblem();
+                    case TESTS_PASSED -> "The regression tests passed. You can accept it.";
+                    case TESTS_FAILED -> "The regression tests found something broken. Have a look before accepting it.";
                 }, c.getAttentionAt())).toList();
     }
 
@@ -413,6 +417,22 @@ public class BuilderService {
     @Transactional
     void restarted() {
         changes.stopAllWork("The server restarted while the agent was working. Send a message to let it carry on.", Instant.now());
+        changes.stopAllTests(Instant.now());
+    }
+
+    /** Marks regression tests as running on {@code commit}; false if they are running already. */
+    @Transactional
+    boolean testsStarted(UUID id, String commit, String by) {
+        return changes.testsStarted(id, commit, by, Instant.now()) > 0;
+    }
+
+    /** Keeps what came of the regression tests, and tells whoever asked for the change. */
+    @Transactional
+    void testsFinished(UUID id, ChangeRequest.TestsState state, String report) {
+        Instant now = Instant.now();
+        changes.testsFinished(id, state, report, now);
+        changes.needsAttention(id, state == ChangeRequest.TestsState.PASSED ? ChangeRequest.Attention.TESTS_PASSED
+                : ChangeRequest.Attention.TESTS_FAILED, now);
     }
 
     // --- Helpers ---------------------------------------------------------------------------------------------------

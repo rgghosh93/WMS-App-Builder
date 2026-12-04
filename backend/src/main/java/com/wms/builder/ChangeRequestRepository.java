@@ -18,6 +18,24 @@ interface ChangeRequestRepository extends JpaRepository<ChangeRequest, UUID> {
     List<ChangeRequest> findAllByOrderByUpdatedAtDesc();
 
     /** Starts the agent on it, unless it already is. */
+    /** Starts regression tests on {@code commit}, unless they are running already. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update ChangeRequest c set c.testsState = com.wms.builder.ChangeRequest.TestsState.RUNNING, c.testsCommit = :commit, "
+            + "c.testsStartedBy = :by, c.testsStartedAt = :now, c.testsFinishedAt = null, c.testsReport = null "
+            + "where c.id = :id and (c.testsState is null or c.testsState <> com.wms.builder.ChangeRequest.TestsState.RUNNING)")
+    int testsStarted(@Param("id") UUID id, @Param("commit") String commit, @Param("by") String by, @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update ChangeRequest c set c.testsState = :state, c.testsReport = :report, c.testsFinishedAt = :now where c.id = :id")
+    int testsFinished(@Param("id") UUID id, @Param("state") ChangeRequest.TestsState state, @Param("report") String report,
+                      @Param("now") Instant now);
+
+    /** Tests that were running when the App Builder stopped didn't finish. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update ChangeRequest c set c.testsState = com.wms.builder.ChangeRequest.TestsState.STOPPED, c.testsFinishedAt = :now "
+            + "where c.testsState = com.wms.builder.ChangeRequest.TestsState.RUNNING")
+    int stopAllTests(@Param("now") Instant now);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update ChangeRequest c set c.working = true, c.stopRequested = false, c.lastProblem = null, c.attention = null, "
             + "c.attentionAt = null, c.updatedAt = :now "

@@ -4285,3 +4285,52 @@ a.dash-row:hover {
 .test-data-dock__made {
   margin-right: 40px;
 }
+
+/* ---------- App Builder: regression tests before accepting ---------- */
+
+.regression {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.regression p {
+  margin: 0;
+}
+
+.regression p svg {
+  vertical-align: -3px;
+  margin-right: 4px;
+}
+
+.regression--passed {
+  border-color: #b7dfc0;
+  background: #f3fbf5;
+}
+
+.regression--failed {
+  border-color: #f1c0bb;
+  background: #fff7f6;
+}
+
+.regression__parts {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.regression__failures {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.builder__tests-ok {
+  color: #1d6b35;
+}
+
+.builder__tests-bad {
+  color: #b42318;
+}

@@ -55,6 +55,7 @@ function detail(working: boolean, extra: Partial<ChangeDetail> = {}): ChangeDeta
     discarded: null,
     developer: true,
     testData: null,
+    regression: null,
     ...extra,
   };
 }
@@ -114,6 +115,12 @@ beforeEach(() => {
       if (path.endsWith('/reopen')) {
         current = detail(false);
         return json(current);
+      }
+      if (path.endsWith('/regression')) {
+        current = detail(false, {
+          regression: { state: 'RUNNING', upToDate: true, startedBy: 'BOSS', startedAt: '2026-11-23T11:00:00Z', finishedAt: null, server: null, screens: null },
+        });
+        return json(current, 202);
       }
       if (path.endsWith('/accept')) {
         current = detail(false, { change: { ...SUMMARY, status: 'ACCEPTED' }, accepted: { at: '2026-11-23T11:00:00Z', by: 'BOSS', into: 'builder', upToDate: true } });
@@ -244,10 +251,81 @@ describe('App Builder', () => {
     await user.click(await screen.findByRole('button', { name: 'Accept' }));
     expect(screen.getByRole('group', { name: 'Confirm accept' })).toHaveTextContent('puts this change into builder');
     expect(sent).toHaveLength(0);
-    await user.click(screen.getByRole('button', { name: 'Accept change' }));
+    // You're asked whether to run the regression tests first; here, no.
+    expect(screen.getByRole('group', { name: 'Confirm accept' })).toHaveTextContent('Run the regression tests first?');
+    await user.click(screen.getByRole('button', { name: 'Accept without them' }));
     expect(sent[0]).toEqual({ method: 'POST', path: '/api/builder/changes/c1/accept', body: null });
     expect(await screen.findByText(/Accepted into builder by BOSS/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Accept' })).toBeDisabled();
+  });
+
+  it('runs the regression tests in the background when asked at accept, and waits for them', async () => {
+    const user = userEvent.setup();
+    show('/builder/c1');
+    await user.click(await screen.findByRole('button', { name: 'Accept' }));
+    await user.click(screen.getByRole('button', { name: 'Run regression tests' }));
+    expect(sent).toEqual([{ method: 'POST', path: '/api/builder/changes/c1/regression', body: null }]);
+    const panel = await screen.findByRole('region', { name: 'Regression tests' });
+    expect(panel).toHaveTextContent("you'll get an alert when they finish");
+    // Nothing is accepted meanwhile.
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeDisabled();
+  });
+
+  const FAILED: ChangeDetail['regression'] = {
+    state: 'FAILED',
+    upToDate: true,
+    startedBy: 'BOSS',
+    startedAt: '2026-11-23T11:00:00Z',
+    finishedAt: '2026-11-23T11:08:00Z',
+    server: { passed: 371, failed: 1, failures: ['PickingTest.aShortPickIsReported'], output: 'expected 2 but was 3' },
+    screens: { passed: 287, failed: 0, failures: [], output: null },
+  };
+
+  it('says what the regression tests broke, and can ask the agent to fix it', async () => {
+    const user = userEvent.setup();
+    current = detail(false, { regression: FAILED });
+    show('/builder/c1');
+    const panel = await screen.findByRole('region', { name: 'Regression tests' });
+    expect(panel).toHaveTextContent('found something broken');
+    expect(within(panel).getByText('PickingTest.aShortPickIsReported')).toBeInTheDocument();
+    expect(panel).toHaveTextContent('Screens: 287 checks passed');
+    await user.click(within(panel).getByRole('button', { name: 'Ask the agent to fix it' }));
+    const asked = sent.at(-1)!;
+    expect(asked.path).toBe('/api/builder/changes/c1/messages');
+    expect(String(asked.body!.text)).toContain('1 server test failed: PickingTest.aShortPickIsReported');
+    expect(String(asked.body!.text)).toContain('expected 2 but was 3');
+  });
+
+  it('shows people who aren\'t developers where it broke, and lets them accept anyway', async () => {
+    const user = userEvent.setup();
+    current = detail(false, {
+      developer: false,
+      regression: { ...FAILED, server: { passed: 371, failed: 1, failures: ['picking'], output: null } },
+    });
+    show('/builder/c1');
+    const panel = await screen.findByRole('region', { name: 'Regression tests' });
+    expect(panel).toHaveTextContent('1 failed in picking');
+    expect(within(panel).queryByText('What the tests printed')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    expect(screen.getByRole('group', { name: 'Confirm accept' })).toHaveTextContent('found something broken');
+    expect(screen.getByRole('button', { name: 'Accept anyway' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Run regression tests' })).not.toBeInTheDocument();
+  });
+
+  it('accepts straight away once the regression tests passed, unless the change has changed since', async () => {
+    const user = userEvent.setup();
+    const passed = { ...FAILED!, state: 'PASSED' as const, server: { passed: 372, failed: 0, failures: [], output: null } };
+    current = detail(false, { regression: passed });
+    show('/builder/c1');
+    expect(await screen.findByText(/The regression tests passed at/)).toHaveTextContent('server 372 checks and screens 287 checks');
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    expect(screen.getByRole('group', { name: 'Confirm accept' })).toHaveTextContent('The regression tests passed on this change.');
+    expect(screen.getByRole('button', { name: 'Accept change' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    current = detail(false, { regression: { ...passed, upToDate: false } });
+    await user.click(screen.getByRole('button', { name: 'Run them again' }));
+    expect(sent.at(-1)).toEqual({ method: 'POST', path: '/api/builder/changes/c1/regression', body: null });
   });
 
   it('has nothing to preview or accept before the agent changes anything', async () => {

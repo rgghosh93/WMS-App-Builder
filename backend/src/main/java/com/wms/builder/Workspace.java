@@ -357,6 +357,48 @@ public class Workspace {
     record Result(int code, String output) {
     }
 
+    /**
+     * A copy of the change as it is committed now, beside its checkout, for tests that build: a running preview uses the
+     * checkout's own build, which they would replace under it. Any copy from before is replaced.
+     */
+    Path testCopy() {
+        Path copy = root.resolveSibling(root.getFileName() + "-tests");
+        removeTestCopy();
+        git(root, "worktree", "add", "--detach", copy.toString(), "HEAD");
+        return copy;
+    }
+
+    /** Removes the test copy, if there is one. */
+    void removeTestCopy() {
+        Path copy = root.resolveSibling(root.getFileName() + "-tests");
+        if (Files.exists(copy)) {
+            try {
+                git(root, "worktree", "remove", "--force", copy.toString());
+            } catch (IllegalStateException e) {
+                // Not a worktree any more, or files still open; what is left is deleted below.
+            }
+        }
+        if (Files.exists(copy)) {
+            try (java.util.stream.Stream<Path> files = Files.walk(copy)) {
+                for (Path file : files.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                    Files.deleteIfExists(file);
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        try {
+            git(root, "worktree", "prune");
+        } catch (IllegalStateException e) {
+            // Nothing to tidy.
+        }
+    }
+
+    /** Runs a command in a folder of the test copy, with this checkout's guardrails on its environment. */
+    static Result runIn(Path folder, Duration limit, List<String> command) {
+        return run(folder, limit, command.toArray(String[]::new));
+    }
+
     private static String git(Path in, String... args) {
         return git(in, Duration.ofMinutes(2), args);
     }

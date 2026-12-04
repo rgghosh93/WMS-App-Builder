@@ -33,10 +33,12 @@ public class BuilderController {
 
     private final BuilderService service;
     private final BuilderRunner runner;
+    private final RegressionTests regression;
 
-    public BuilderController(BuilderService service, BuilderRunner runner) {
+    public BuilderController(BuilderService service, BuilderRunner runner, RegressionTests regression) {
         this.service = service;
         this.runner = runner;
+        this.regression = regression;
     }
 
     /** What someone says to the agent. */
@@ -49,6 +51,13 @@ public class BuilderController {
     }
 
     /** What the change requests the person signed in asked for need from them. */
+    /** Runs every server and screen test on the change in the background; whoever asked for it is told when they finish. */
+    @PostMapping("/changes/{id}/regression")
+    public ResponseEntity<BuilderService.Detail> regression(@PathVariable UUID id, @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
+        regression.start(id, user.userCode());
+        return ResponseEntity.accepted().body(service.detail(id, developer(user)));
+    }
+
     @GetMapping("/notifications")
     public List<BuilderService.Notification> notifications(@RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
         return service.notifications(user.userCode());

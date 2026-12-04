@@ -53,6 +53,28 @@ export interface TestData {
   plan: { summary: string; steps: TestDataStep[]; then: string | null } | null;
 }
 
+/** One side's regression tests: the server's or the screens'. */
+export interface RegressionPart {
+  passed: number;
+  failed: number;
+  /** For developers, the tests that failed; for everyone else, the parts of the WMS they cover. */
+  failures: string[];
+  /** For developers, the end of what the tests printed, when something failed. */
+  output: string | null;
+}
+
+/** Every server and screen test, run on the change when someone asked, before accepting it. */
+export interface Regression {
+  state: 'RUNNING' | 'PASSED' | 'FAILED' | 'STOPPED';
+  /** They ran on the change as it is now. */
+  upToDate: boolean;
+  startedBy: string;
+  startedAt: string;
+  finishedAt: string | null;
+  server: RegressionPart | null;
+  screens: RegressionPart | null;
+}
+
 /** A question the agent asks before building. */
 export interface Question {
   question: string;
@@ -136,6 +158,8 @@ export interface ChangeDetail {
   developer: boolean;
   /** Making test data in the running preview; none without a preview. */
   testData: TestData | null;
+  /** The regression tests, once someone has asked for them. */
+  regression: Regression | null;
 }
 
 /** Something a change request you asked for needs from you. */
@@ -143,7 +167,7 @@ export interface BuilderNotification {
   id: string;
   number: string;
   title: string;
-  kind: 'FINISHED' | 'QUESTIONS' | 'PROBLEM';
+  kind: 'FINISHED' | 'QUESTIONS' | 'PROBLEM' | 'TESTS_PASSED' | 'TESTS_FAILED';
   message: string;
   at: string;
 }
@@ -191,6 +215,11 @@ export function discardChange(id: string, reason: string | null): Promise<Change
 
 export function reopenChange(id: string): Promise<ChangeDetail> {
   return request(`/api/builder/changes/${id}/reopen`, { method: 'POST' });
+}
+
+/** Runs every server and screen test on the change, in the background; whoever asked for it is told when they finish. */
+export function startRegression(id: string): Promise<ChangeDetail> {
+  return request(`/api/builder/changes/${id}/regression`, { method: 'POST' });
 }
 
 export function acceptChange(id: string): Promise<ChangeDetail> {
