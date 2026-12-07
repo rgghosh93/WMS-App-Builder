@@ -3504,6 +3504,22 @@ a.carton__lpn {
   color: #1d6b35;
 }
 
+.stage--accepted,
+.stage--released {
+  background: #1d6b35;
+  color: #ffffff;
+}
+
+.stage--in_review {
+  background: #fdf1dc;
+  color: #8a5a00;
+}
+
+.stage--discarded {
+  background: #eceef1;
+  color: #4b5563;
+}
+
 .summary {
   gap: 22px;
 }

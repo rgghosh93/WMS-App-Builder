@@ -314,9 +314,7 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
           <h2>{detail.change.title}</h2>
           <p className="muted">
             {detail.change.number} · asked by {detail.change.requestedBy} ·{' '}
-            <span className={`stage stage--${detail.change.planning ? 'planning' : 'building'}`}>
-              {detail.change.planning ? 'Planning' : 'Building'}
-            </span>
+            <Stage change={detail.change} />
           </p>
         </div>
         {detail.discarded ? (
@@ -545,6 +543,13 @@ const STATUS_LABEL: Record<ChangeSummary['status'], string> = {
   RELEASED: 'Released',
   DISCARDED: 'Discarded',
 };
+
+/** Where the change request is: while it is drafted, planning or building; after that, its status. */
+function Stage({ change }: { change: ChangeSummary }) {
+  const stage = change.status !== 'DRAFTING' ? change.status.toLowerCase() : change.planning ? 'planning' : 'building';
+  const label = change.status !== 'DRAFTING' ? STATUS_LABEL[change.status] : change.planning ? 'Planning' : 'Building';
+  return <span className={`stage stage--${stage}`}>{label}</span>;
+}
 
 /** Trying the change, and putting it into the environment changes are tried out in together. */
 function ChangeActions({
