@@ -384,6 +384,7 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
           detail={detail}
           onRun={() => act(() => startRegression(id))}
           onFix={() => act(() => sayToAgent(id, fixRequest(detail.regression!)))}
+          error={sendError}
         />
       )}
       {detail.preview && (
@@ -706,6 +707,23 @@ function ChangeActions({
   );
 }
 
+/** How many failing tests, and how much of what they printed, go with the request: a message holds 20,000 characters. */
+const FAILURES_NAMED = 25;
+const OUTPUT_SENT = 6000;
+const LONGEST_LINE = 300;
+
+/** The end of what the tests printed, short enough to send, with each line cut short. */
+function shortOutput(output: string): string {
+  const lines = output.split('\n').map((line) => (line.length > LONGEST_LINE ? `${line.slice(0, LONGEST_LINE)} …` : line));
+  const kept: string[] = [];
+  let size = 0;
+  for (let i = lines.length - 1; i >= 0 && size + lines[i].length + 1 <= OUTPUT_SENT; i--) {
+    kept.unshift(lines[i]);
+    size += lines[i].length + 1;
+  }
+  return kept.join('\n');
+}
+
 /** What the agent is asked when the regression tests found something broken. */
 function fixRequest(tests: Regression): string {
   const parts: string[] = [];
@@ -714,8 +732,10 @@ function fixRequest(tests: Regression): string {
     ['screen', tests.screens],
   ] as const) {
     if (part && part.failed > 0) {
-      parts.push(`${part.failed} ${name} test${part.failed === 1 ? '' : 's'} failed: ${part.failures.join('; ') || 'see the test run'}.`);
-      if (part.output) parts.push(part.output);
+      const named = part.failures.slice(0, FAILURES_NAMED).join('; ');
+      const more = part.failures.length > FAILURES_NAMED ? `; and ${part.failures.length - FAILURES_NAMED} more` : '';
+      parts.push(`${part.failed} ${name} test${part.failed === 1 ? '' : 's'} failed: ${named ? named + more : 'see the test run'}.`);
+      if (part.output) parts.push(shortOutput(part.output));
     }
   }
   return (
@@ -730,7 +750,17 @@ function plural(n: number, one: string): string {
 }
 
 /** The regression tests on the change: running, passed, or what broke, with what to do next. */
-function RegressionPanel({ detail, onRun, onFix }: { detail: ChangeDetail; onRun: () => void; onFix: () => void }) {
+function RegressionPanel({
+  detail,
+  onRun,
+  onFix,
+  error,
+}: {
+  detail: ChangeDetail;
+  onRun: () => void;
+  onFix: () => void;
+  error: string | null;
+}) {
   const tests = detail.regression!;
   const busy = detail.change.working;
   const parts = [
@@ -808,6 +838,11 @@ function RegressionPanel({ detail, onRun, onFix }: { detail: ChangeDetail; onRun
             Run them again
           </button>
         </div>
+      )}
+      {error && (
+        <p className="form__error" role="alert">
+          {error}
+        </p>
       )}
     </section>
   );

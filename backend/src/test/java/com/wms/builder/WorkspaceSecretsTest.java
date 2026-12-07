@@ -28,6 +28,8 @@ class WorkspaceSecretsTest {
         environment.put("WMS_DB_HOST", "db.internal");
         environment.put("WMS_SETUP_KEY", "setup");
         environment.put("SPRING_DATASOURCE_PASSWORD", "pw");
+        environment.put("SPRING_PROFILES_ACTIVE", "postgres,cloud");
+        environment.put("WMS_BUILDER_ENABLED", "true");
         environment.put("MAVEN_OPTS", "-Xmx384m");
         return environment;
     }

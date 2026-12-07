@@ -36,6 +36,7 @@ public class RegressionTests {
 
     private static final Logger log = LoggerFactory.getLogger(RegressionTests.class);
     private static final int SHOWN_LINES = 80;
+    private static final int LONGEST_LINE = 300;
     private static final Pattern ANSI = Pattern.compile("\u001B\\[[0-9;]*m");
     private static final Pattern SUREFIRE = Pattern.compile("Tests run: (\\d+), Failures: (\\d+), Errors: (\\d+), Skipped: (\\d+)");
     private static final Pattern SERVER_FAILURE = Pattern.compile("^\\[ERROR\\]\\s{2,}([A-Z]\\w*)\\.(\\w+)");
@@ -243,9 +244,11 @@ public class RegressionTests {
         return output == null ? "" : ANSI.matcher(output).replaceAll("");
     }
 
+    /** The end of what was printed, with each line cut short: a failing Spring test prints lines thousands of characters long. */
     private static String tail(String output) {
         List<String> lines = clean(output).lines().toList();
-        return String.join("\n", lines.subList(Math.max(0, lines.size() - SHOWN_LINES), lines.size()));
+        return String.join("\n", lines.subList(Math.max(0, lines.size() - SHOWN_LINES), lines.size()).stream()
+                .map(line -> line.length() <= LONGEST_LINE ? line : line.substring(0, LONGEST_LINE) + " …").toList());
     }
 
     // --- What people see -----------------------------------------------------------------------------------------------

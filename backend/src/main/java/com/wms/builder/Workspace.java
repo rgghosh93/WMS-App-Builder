@@ -427,12 +427,16 @@ public class Workspace {
      * What a command started for the agent may see of the server's settings. Its builds and checks run code the agent
      * wrote, so no secret goes to them: keys, tokens, passwords and the database's settings are left out (GR-7). Only git
      * is given the sign-in to the source.
+     *
+     * <p>Nor do they get the settings of this server, the {@code SPRING_} and {@code WMS_} ones: in the cloud this server
+     * runs with the postgres and cloud profiles, and the tests and previews of a change, which run with their own database,
+     * would otherwise try to reach one that isn't there, or run as an App Builder.
      */
     static void secure(java.util.Map<String, String> environment, boolean git) {
         environment.keySet().removeIf(name -> {
             String upper = name.toUpperCase(java.util.Locale.ROOT);
             return upper.contains("KEY") || upper.contains("TOKEN") || upper.contains("SECRET") || upper.contains("PASSWORD")
-                    || upper.contains("CREDENTIAL") || upper.startsWith("WMS_DB_") || upper.startsWith("SPRING_DATASOURCE")
+                    || upper.contains("CREDENTIAL") || upper.startsWith("WMS_") || upper.startsWith("SPRING_")
                     || upper.startsWith("DATABASE_") || upper.startsWith("GIT_CONFIG");
         });
         environment.put("GIT_TERMINAL_PROMPT", "0");

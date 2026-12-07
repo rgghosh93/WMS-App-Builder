@@ -465,6 +465,23 @@ describe('App Builder', () => {
     expect(String(asked.body!.text)).toContain('expected 2 but was 3');
   });
 
+  it("asks the agent to fix even a run where nearly everything broke, in a message short enough to send", async () => {
+    const user = userEvent.setup();
+    const failures = Array.from({ length: 343 }, (_, i) => `SomeTest.check${i}`);
+    const output = Array.from({ length: 80 }, (_, i) => `[ERROR] SomeTest.check${i} » IllegalState ${'context '.repeat(300)}`).join('\n');
+    current = detail(false, {
+      regression: { ...FAILED, server: { passed: 42, failed: 343, failures, output } },
+    });
+    show('/builder/c1');
+    const panel = await screen.findByRole('region', { name: 'Regression tests' });
+    await user.click(within(panel).getByRole('button', { name: 'Ask the agent to fix it' }));
+    const text = String(sent.at(-1)!.body!.text);
+    expect(text.length).toBeLessThan(20_000);
+    expect(text).toContain('343 server tests failed: SomeTest.check0;');
+    expect(text).toContain('and 318 more');
+    expect(text).toContain('SomeTest.check79 » IllegalState');
+  });
+
   it('shows people who aren\'t developers where it broke, and lets them accept anyway', async () => {
     const user = userEvent.setup();
     current = detail(false, {
