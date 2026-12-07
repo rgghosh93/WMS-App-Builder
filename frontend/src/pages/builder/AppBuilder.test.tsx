@@ -425,6 +425,7 @@ describe('App Builder', () => {
     await user.click(screen.getByRole('button', { name: 'Accept without them' }));
     expect(sent[0]).toEqual({ method: 'POST', path: '/api/builder/changes/c1/accept', body: null });
     expect(await screen.findByText(/Accepted into builder by BOSS/)).toHaveTextContent('This change request is done, so it can only be read');
+    expect(document.querySelector('.builder__head .stage')).toHaveTextContent('Accepted');
     // Accepted is done: the conversation stays to read, but nothing more is said, tested, accepted or discarded.
     expect(screen.getByRole('list', { name: 'Conversation' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Reply to the agent')).not.toBeInTheDocument();
