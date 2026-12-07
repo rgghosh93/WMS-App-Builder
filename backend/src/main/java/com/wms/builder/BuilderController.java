@@ -45,6 +45,24 @@ public class BuilderController {
     public record Say(@NotBlank(message = "Say what you'd like") @Size(max = 20_000, message = "is too long") String text) {
     }
 
+    /** What someone asks for or says to the agent, and the pictures they add to it, like screenshots. */
+    public record Message(@Size(max = 20_000, message = "is too long") String text, List<BuilderService.Picture> images) {
+
+        /** A change request starts from words; pictures can only go with them. */
+        void requireWords() {
+            if (text == null || text.isBlank()) {
+                throw com.wms.common.api.ApiException.invalid("Say what you'd like", java.util.Map.of("text", "Say what you'd like"));
+            }
+        }
+
+        /** Something has to be said or shown. */
+        void requireSomething() {
+            if ((text == null || text.isBlank()) && (images == null || images.isEmpty())) {
+                requireWords();
+            }
+        }
+    }
+
     @GetMapping("/status")
     public BuilderService.Status status() {
         return service.status();
@@ -75,9 +93,10 @@ public class BuilderController {
     }
 
     @PostMapping("/changes")
-    public ResponseEntity<BuilderService.Detail> create(@Valid @RequestBody Say say,
+    public ResponseEntity<BuilderService.Detail> create(@Valid @RequestBody Message say,
                                                         @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
-        UUID id = service.create(say.text(), user.userCode());
+        say.requireWords();
+        UUID id = service.create(say.text(), say.images(), user.userCode());
         runner.begin(id);
         return ResponseEntity.created(URI.create("/api/builder/changes/" + id)).body(service.detail(id, developer(user)));
     }
@@ -88,11 +107,23 @@ public class BuilderController {
     }
 
     @PostMapping("/changes/{id}/messages")
-    public ResponseEntity<BuilderService.Detail> say(@PathVariable UUID id, @Valid @RequestBody Say say,
+    public ResponseEntity<BuilderService.Detail> say(@PathVariable UUID id, @Valid @RequestBody Message say,
                                                      @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
-        service.say(id, say.text());
+        say.requireSomething();
+        service.say(id, say.text(), say.images(), user.userCode());
         runner.begin(id);
         return ResponseEntity.accepted().body(service.detail(id, developer(user)));
+    }
+
+    /** A picture someone added to the conversation. */
+    @GetMapping("/changes/{id}/images/{imageId}")
+    public ResponseEntity<byte[]> image(@PathVariable UUID id, @PathVariable UUID imageId) {
+        ChangeImage image = service.image(id, imageId);
+        return ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.parseMediaType(image.getMediaType()))
+                .cacheControl(org.springframework.http.CacheControl.maxAge(java.time.Duration.ofDays(1)).cachePrivate())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(java.util.Base64.getDecoder().decode(image.getData()));
     }
 
     /** Answers to the questions the agent asked. */
@@ -103,6 +134,19 @@ public class BuilderController {
     public ResponseEntity<BuilderService.Detail> answer(@PathVariable UUID id, @Valid @RequestBody Answers answers,
                                                         @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
         service.answer(id, answers.callId(), answers.answers());
+        runner.begin(id);
+        return ResponseEntity.accepted().body(service.detail(id, developer(user)));
+    }
+
+    /** Which plan is being approved: the agent's latest. */
+    public record ApprovePlan(@NotBlank String callId) {
+    }
+
+    /** The person approves the agent's plan; it builds it. */
+    @PostMapping("/changes/{id}/plan/approve")
+    public ResponseEntity<BuilderService.Detail> approvePlan(@PathVariable UUID id, @Valid @RequestBody ApprovePlan approve,
+                                                             @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
+        service.approvePlan(id, approve.callId(), user.userCode());
         runner.begin(id);
         return ResponseEntity.accepted().body(service.detail(id, developer(user)));
     }

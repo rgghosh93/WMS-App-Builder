@@ -106,25 +106,21 @@ class BuilderTest {
                 ScriptedLlm.call("c5", "read_file", Map.of("path", "../outside.txt")));
         llm.uses("The greeting now says hello there.", ScriptedLlm.call("c6", "report_change", SUMMARY));
 
-        JsonNode created = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"text\":\"Make the greeting friendlier\\nIt is too short.\"}"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.change.title").value("Make the greeting friendlier"))
-                .andExpect(jsonPath("$.change.status").value("DRAFTING"))
-                .andReturn().getResponse().getContentAsString());
-        String id = created.at("/change/id").asString();
-        String number = created.at("/change/number").asString();
-
+        String id = building("Make the greeting friendlier\nIt is too short.");
         JsonNode done = settled(id);
+        assertThat(done.at("/change/title").asString()).isEqualTo("Make the greeting friendlier");
+        assertThat(done.at("/change/status").asString()).isEqualTo("DRAFTING");
+        String number = done.at("/change/number").asString();
         assertThat(done.at("/lastProblem").isNull()).isTrue();
         List<String> roles = done.get("entries").valueStream().map(e -> e.get("role").asString()).toList();
-        assertThat(roles).containsExactly("PERSON", "AGENT", "RESULTS", "AGENT", "RESULTS", "AGENT", "RESULTS");
+        // The plan, its approval, then the building.
+        assertThat(roles).containsExactly("PERSON", "AGENT", "RESULTS", "PERSON", "AGENT", "RESULTS", "AGENT", "RESULTS", "AGENT", "RESULTS");
 
-        JsonNode read = done.at("/entries/2/blocks/0");
+        JsonNode read = done.at("/entries/5/blocks/0");
         assertThat(read.get("type").asString()).isEqualTo("tool_result");
         assertThat(read.get("content").asString()).contains("1\tHello", "2\tfrom the WMS");
 
-        JsonNode results = done.at("/entries/4/blocks");
+        JsonNode results = done.at("/entries/7/blocks");
         assertThat(results.get(0).get("error").asBoolean()).isFalse();
         assertThat(results.get(1).get("error").asBoolean()).isTrue();
         assertThat(results.get(1).get("content").asString()).contains("can't be changed by the App Builder");
@@ -132,8 +128,8 @@ class BuilderTest {
         assertThat(results.get(3).get("content").asString()).contains("outside the WMS code");
 
         assertThat(done.at("/files").valueStream().map(JsonNode::asString).toList()).containsExactly("M docs/hello.txt");
-        assertThat(done.at("/inputTokens").asLong()).isEqualTo(300);
-        assertThat(done.at("/outputTokens").asLong()).isEqualTo(30);
+        assertThat(done.at("/inputTokens").asLong()).isEqualTo(400);
+        assertThat(done.at("/outputTokens").asLong()).isEqualTo(40);
 
         Path work = HOME.resolve("work").resolve(number);
         assertThat(Files.readString(work.resolve("docs/hello.txt"))).isEqualTo("Hello there\nfrom the WMS\n");
@@ -141,10 +137,13 @@ class BuilderTest {
         assertThat(git(work, "log", "-1", "--format=%s").strip()).isEqualTo(number + " Make the greeting friendlier");
         assertThat(Files.readString(SOURCE.resolve("docs/hello.txt"))).as("where it started from").isEqualTo("Hello\nfrom the WMS\n");
 
-        // Every call had the same system prompt and tools; the last one carried the whole conversation.
-        assertThat(llm.requests).hasSize(3);
-        assertThat(llm.requests.stream().map(Llm.Request::system).distinct()).hasSize(1);
-        assertThat(llm.requests.getLast().messages()).hasSize(5);
+        // Every call had the same tools, and was told which stage it was at; the last one carried the whole conversation.
+        assertThat(llm.requests).hasSize(4);
+        assertThat(llm.requests.stream().map(Llm.Request::tools).distinct()).hasSize(1);
+        assertThat(llm.requests.getFirst().system()).endsWith(BuilderAgent.PLANNING_NOW);
+        assertThat(llm.requests.subList(1, 4).stream().map(Llm.Request::system).distinct()).containsExactly(
+                BuilderAgent.SYSTEM + BuilderAgent.BUILDING_NOW);
+        assertThat(llm.requests.getLast().messages()).hasSize(7);
 
         // Saying more carries the same conversation on.
         llm.says("Done.");
@@ -152,10 +151,10 @@ class BuilderTest {
                 .content("{\"text\":\"Thanks\"}")).andExpect(status().isAccepted());
         settled(id);
         List<Llm.Message> carried = llm.requests.getLast().messages();
-        assertThat(carried).hasSize(7);
+        assertThat(carried).hasSize(9);
         assertThat(carried.getLast().blocks()).containsExactly(new Llm.ToolResult("c6", "The summary is shown to them.", false),
                 new Llm.Text("Thanks"));
-        assertThat(carried.get(5).role()).isEqualTo(Llm.Role.ASSISTANT);
+        assertThat(carried.get(7).role()).isEqualTo(Llm.Role.ASSISTANT);
 
         mvc.perform(get("/api/builder/changes")).andExpect(jsonPath("$[?(@.number == '" + number + "')].working").value(false));
     }
@@ -252,6 +251,7 @@ class BuilderTest {
     @Test
     void nothingChangedIsNothingToAccept() throws Exception {
         llm.says("Which owners should this apply to?");
+        llm.uses(null, ScriptedLlm.call("p1", "propose_plan", PLAN));
         String id = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"text\":\"Add a field\"}")).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
         settled(id);
@@ -321,6 +321,131 @@ class BuilderTest {
     }
 
     @Test
+    void aChangeIsPlannedAndApprovedBeforeAnythingIsBuilt() throws Exception {
+        // While planning it can look at the WMS but not change it, and it ends with its plan.
+        llm.uses(null, ScriptedLlm.call("a1", "read_file", Map.of("path", "docs/hello.txt")),
+                ScriptedLlm.call("a2", "edit_file", Map.of("path", "docs/hello.txt", "old_text", "Hello\n", "new_text", "Hi\n")));
+        llm.uses("Here is my plan.", ScriptedLlm.call("p1", "propose_plan", PLAN));
+        String id = create("Kinder greeting");
+        JsonNode planned = settled(id);
+        assertThat(planned.at("/change/planning").asBoolean()).isTrue();
+        assertThat(planned.at("/plan/latest").asString()).isEqualTo("p1");
+        assertThat(planned.at("/plan/approvedId").isNull()).isTrue();
+        assertThat(planned.at("/entries/2/blocks/0/error").asBoolean()).isFalse();
+        assertThat(planned.at("/entries/2/blocks/1/content").asString()).startsWith("Not done: nothing is built until the person approves a plan");
+        assertThat(planned.at("/entries/4/blocks/0/content").asString()).isEqualTo("The plan is shown to them to approve.");
+        assertThat(planned.at("/files").size()).isZero();
+        assertThat(llm.requests).hasSize(2);
+        assertThat(llm.requests.getFirst().system()).endsWith(BuilderAgent.PLANNING_NOW);
+        mvc.perform(get("/api/builder/changes")).andExpect(jsonPath("$[?(@.id == '" + id + "')].planning").value(true));
+
+        // Asked to change it, the agent proposes it again; only the latest plan can be approved.
+        Map<String, Object> more = new java.util.HashMap<>(PLAN);
+        more.put("summary", "Kinder words, and a goodbye.");
+        llm.uses(null, ScriptedLlm.call("p2", "propose_plan", more));
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"Add a goodbye too\"}")).andExpect(status().isAccepted());
+        assertThat(settled(id).at("/plan/latest").asString()).isEqualTo("p2");
+        mvc.perform(post("/api/builder/changes/" + id + "/plan/approve").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"callId\":\"p1\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.detail").value("There is a newer plan. Read that one before approving it."));
+
+        // Approved, it builds what the plan says.
+        llm.uses(null, ScriptedLlm.call("b1", "edit_file", Map.of("path", "docs/hello.txt", "old_text", "Hello\n", "new_text", "Hi\n")),
+                ScriptedLlm.call("b2", "propose_plan", PLAN));
+        llm.uses(null, ScriptedLlm.call("b3", "report_change", SUMMARY));
+        approve(id, "p2");
+        JsonNode built = settled(id);
+        assertThat(built.at("/change/planning").asBoolean()).isFalse();
+        assertThat(built.at("/plan/approvedId").asString()).isEqualTo("p2");
+        assertThat(built.at("/plan/approvedBy").asString()).isEqualTo("TEST");
+        assertThat(built.at("/files/0").asString()).isEqualTo("M docs/hello.txt");
+        assertThat(llm.requests.getLast().system()).endsWith(BuilderAgent.BUILDING_NOW);
+        List<Llm.Message> sent = llm.requests.get(3).messages();
+        assertThat(sent.getLast().blocks()).containsExactly(new Llm.ToolResult("p2", "The plan is shown to them to approve.", false),
+                new Llm.Text(BuilderService.PLAN_APPROVED));
+        // Once it is approved, it isn't planned again.
+        assertThat(llm.requests.getLast().messages().getLast().blocks().get(1)).isEqualTo(new Llm.ToolResult("b2",
+                "Not done: the plan is approved already, so build it. Say in your summary where what you built differs from it.", true));
+        mvc.perform(post("/api/builder/changes/" + id + "/plan/approve").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"callId\":\"p2\"}")).andExpect(status().isConflict()).andExpect(jsonPath("$.detail").value("The plan is approved already"));
+    }
+
+    @Test
+    void anAgentThatFinishesPlanningWithoutAPlanIsAskedOnceForIt() throws Exception {
+        llm.says("I would add a field to the order.");
+        llm.uses(null, ScriptedLlm.call("p1", "propose_plan", PLAN));
+        String id = create("Add a field");
+        JsonNode planned = settled(id);
+        assertThat(planned.at("/plan/latest").asString()).isEqualTo("p1");
+        assertThat(llm.requests).hasSize(2);
+        assertThat(llm.requests.getLast().messages().getLast().blocks()).containsExactly(new Llm.Text(BuilderAgent.PLAN_PLEASE));
+
+        // There is nothing to approve without a plan, nor while questions wait.
+        llm.uses(null, ScriptedLlm.call("q1", "ask_questions", Map.of("questions", List.of(Map.of("question", "Which orders?")))));
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"Can it be optional?\"}")).andExpect(status().isAccepted());
+        settled(id);
+        mvc.perform(post("/api/builder/changes/" + id + "/plan/approve").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"callId\":\"p1\"}")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("The agent has questions waiting. Answer them first; it may change the plan."));
+    }
+
+    /** A real picture: one PNG pixel. */
+    private static final String PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    @Test
+    void picturesGoWithWhatIsSaidAndAreShownToTheAgent() throws Exception {
+        llm.uses(null, ScriptedLlm.call("p1", "propose_plan", PLAN));
+        Map<String, Object> picture = Map.of("name", "receiving.png", "mediaType", "image/png", "data", PIXEL);
+        String id = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("text", "This screen needs a temperature", "images", List.of(picture)))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
+        JsonNode planned = settled(id);
+        JsonNode shown = planned.at("/entries/0/blocks/1");
+        assertThat(shown.get("type").asString()).isEqualTo("image");
+        assertThat(shown.get("mediaType").asString()).isEqualTo("image/png");
+        assertThat(shown.get("name").asString()).isEqualTo("receiving.png");
+        assertThat(shown.has("data")).as("the picture is fetched on its own, not with the conversation").isFalse();
+
+        // The agent is sent the picture itself, after the words.
+        List<Llm.Block> sent = llm.requests.getFirst().messages().getFirst().blocks();
+        assertThat(sent.get(0)).isEqualTo(new Llm.Text("This screen needs a temperature"));
+        assertThat(sent.get(1)).isEqualTo(new Llm.Image(shown.get("id").asString(), "image/png", "receiving.png", PIXEL));
+
+        byte[] bytes = mvc.perform(get("/api/builder/changes/" + id + "/images/" + shown.get("id").asString()))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().contentType("image/png"))
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(bytes).isEqualTo(java.util.Base64.getDecoder().decode(PIXEL));
+        mvc.perform(get("/api/builder/changes/" + id + "/images/" + java.util.UUID.randomUUID())).andExpect(status().isNotFound());
+
+        // People who aren't developers see the pictures too.
+        com.wms.users.DesktopUser analyst = new com.wms.users.DesktopUser(java.util.UUID.randomUUID(), "ANNA", "Anna Analyst",
+                java.util.Set.of(com.wms.users.Permission.DESKTOP, com.wms.users.Permission.APP_BUILDER), false);
+        mvc.perform(get("/api/builder/changes/" + id).requestAttr(com.wms.users.DesktopUser.ATTRIBUTE, analyst))
+                .andExpect(jsonPath("$.entries[0].blocks[1].type").value("image"));
+
+        // Only pictures, whatever they say they are; not too many; a message can be a picture alone.
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("text", "x", "images", List.of(Map.of("mediaType", "image/png", "data", "aGVsbG8="))))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors['images[0]']").value("isn't a PNG, JPEG, GIF or WebP picture"));
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("text", "x", "images", java.util.Collections.nCopies(6, picture)))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value("Add at most 5 pictures at a time"));
+        mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("text", " ", "images", List.of(picture)))))
+                .andExpect(status().isBadRequest());
+        llm.uses(null, ScriptedLlm.call("p2", "propose_plan", PLAN));
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("images", List.of(picture))))).andExpect(status().isAccepted());
+        settled(id);
+        List<Llm.Block> again = llm.requests.getLast().messages().getLast().blocks();
+        assertThat(again.getLast()).isInstanceOf(Llm.Image.class);
+        assertThat(((Llm.Image) again.getLast()).data()).isEqualTo(PIXEL);
+    }
+
+    @Test
     void theAgentAsksQuestionsAndWaitsForTheAnswers() throws Exception {
         llm.uses("Before I build this, a few questions.",
                 ScriptedLlm.call("q1", "ask_questions", Map.of("intro", "Two things decide how staging works.", "questions", List.of(
@@ -349,7 +474,7 @@ class BuilderTest {
                 .andExpect(jsonPath("$.errors.q0").value("isn't one of the choices"))
                 .andExpect(jsonPath("$.errors.q1").value("answer this"));
 
-        llm.says("Thanks, building it now.");
+        llm.uses(null, ScriptedLlm.call("p1", "propose_plan", PLAN));
         mvc.perform(post("/api/builder/changes/" + id + "/answers").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"callId\":\"q1\",\"answers\":[{\"question\":0,\"chosen\":[\"Inventory Move\",\"Put-away\"]},"
                                 + "{\"question\":1,\"chosen\":[],\"other\":\"Count it too\"}]}"))
@@ -374,7 +499,7 @@ class BuilderTest {
                 .content("{\"text\":\"Add a field\"}")).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
         assertThat(settled(id).at("/questions/callId").asString()).isEqualTo("q2");
 
-        llm.says("Got it.");
+        llm.uses(null, ScriptedLlm.call("p1", "propose_plan", PLAN));
         mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"text\":\"Only ACME\"}")).andExpect(status().isAccepted());
         assertThat(settled(id).at("/questions").isNull()).isTrue();
@@ -387,6 +512,7 @@ class BuilderTest {
         Map<String, Object> one = Map.of("question", "Why?");
         llm.uses(null, ScriptedLlm.call("q3", "ask_questions", Map.of("questions", List.of(one, one, one, one, one))));
         llm.says("I'll ask fewer.");
+        llm.uses(null, ScriptedLlm.call("p1", "propose_plan", PLAN));
         String id = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"text\":\"Add a field\"}")).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
         JsonNode done = settled(id);
@@ -474,14 +600,13 @@ class BuilderTest {
                 "left_out", List.of("Counting staging locations"));
         llm.uses("Here is what I built.", ScriptedLlm.call("r1", "report_change", summary));
 
-        String id = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"text\":\"Add staging\"}")).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
+        String id = building("Add staging");
         JsonNode done = settled(id);
         assertThat(done.at("/lastProblem").isNull()).isTrue();
-        assertThat(llm.requests).as("nothing more is asked of the model").hasSize(1);
-        assertThat(done.at("/entries/1/blocks/1/name").asString()).isEqualTo("report_change");
-        assertThat(done.at("/entries/1/blocks/1/input/checklist/1/result").asString()).isEqualTo("not_checked");
-        assertThat(done.at("/entries/2/blocks/0/content").asString()).isEqualTo("The summary is shown to them.");
+        assertThat(llm.requests).as("nothing more is asked of the model").hasSize(2);
+        assertThat(done.at("/entries/4/blocks/1/name").asString()).isEqualTo("report_change");
+        assertThat(done.at("/entries/4/blocks/1/input/checklist/1/result").asString()).isEqualTo("not_checked");
+        assertThat(done.at("/entries/5/blocks/0/content").asString()).isEqualTo("The summary is shown to them.");
 
         // Carrying on afterwards is a normal conversation.
         llm.says("Sure.");
@@ -497,11 +622,10 @@ class BuilderTest {
         llm.uses(null, ScriptedLlm.call("n1", "edit_file", Map.of("path", "docs/hello.txt", "old_text", "Hello\n", "new_text", "Hi\n")));
         llm.says("I've changed the greeting. Here is how to try it: open the docs.");
         llm.uses(null, ScriptedLlm.call("n2", "report_change", SUMMARY));
-        String id = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"text\":\"Shorter greeting\"}")).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
+        String id = building("Shorter greeting");
         JsonNode done = settled(id);
         assertThat(done.at("/lastProblem").isNull()).isTrue();
-        assertThat(llm.requests).hasSize(3);
+        assertThat(llm.requests).hasSize(4);
         assertThat(llm.requests.getLast().messages().getLast().blocks()).containsExactly(new Llm.Text(BuilderAgent.SUMMARY_PLEASE));
         List<JsonNode> entries = done.get("entries").valueStream().toList();
         assertThat(entries.get(entries.size() - 2).at("/blocks/0/name").asString()).isEqualTo("report_change");
@@ -530,12 +654,11 @@ class BuilderTest {
                 "changes", List.of(Map.of("area", "Orders", "what", "A field")),
                 "checklist", List.of(Map.of("item", "It works", "result", "probably")))));
         llm.says("Fixed.");
-        String id = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"text\":\"Add a field\"}")).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
+        String id = building("Add a field");
         JsonNode done = settled(id);
-        assertThat(done.at("/entries/2/blocks/0/error").asBoolean()).isTrue();
-        assertThat(done.at("/entries/2/blocks/0/content").asString()).startsWith("Each checklist item needs");
-        assertThat(llm.requests).hasSize(2);
+        assertThat(done.at("/entries/5/blocks/0/error").asBoolean()).isTrue();
+        assertThat(done.at("/entries/5/blocks/0/content").asString()).startsWith("Each checklist item needs");
+        assertThat(llm.requests).hasSize(3);
     }
 
     @Test
@@ -548,10 +671,18 @@ class BuilderTest {
         assertThat(asking.get("kind").asString()).isEqualTo("QUESTIONS");
         assertThat(asking.get("message").asString()).isEqualTo("The agent has questions for you before it builds anything.");
 
-        // Answering starts the agent again, and what it needed is done.
-        llm.says("Building it.");
+        // Answering starts the agent again; it plans, and they are told the plan is ready.
+        llm.uses(null, ScriptedLlm.call("p9", "propose_plan", PLAN));
         mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"text\":\"All of them\"}")).andExpect(status().isAccepted());
+        settled(id);
+        JsonNode planned = mine(id);
+        assertThat(planned.get("kind").asString()).isEqualTo("PLAN_READY");
+        assertThat(planned.get("message").asString()).isEqualTo("The agent's plan is ready. Read it, then approve it or say what to change.");
+
+        // Approving it starts the building, and they are told when it is done.
+        llm.says("Built it.");
+        approve(id, "p9");
         settled(id);
         assertThat(mine(id).get("kind").asString()).isEqualTo("FINISHED");
 
@@ -581,8 +712,7 @@ class BuilderTest {
         llm.uses(null, ScriptedLlm.call("d3", "report_change", Map.of("headline", "Doors are gates now.",
                         "changes", List.of(Map.of("area", "Dock doors", "what", "They are called gates.")),
                         "checklist", List.of(Map.of("item", "Gates show", "result", "passed")))));
-        String id = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"text\":\"Call doors gates\"}")).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
+        String id = building("Call doors gates");
         settled(id);
 
         com.wms.users.DesktopUser analyst = new com.wms.users.DesktopUser(java.util.UUID.randomUUID(), "ANNA", "Anna Analyst",
@@ -593,20 +723,24 @@ class BuilderTest {
         assertThat(plain.get("files").size()).isZero();
         assertThat(plain.get("branch").isNull()).isTrue();
         assertThat(plain.get("inputTokens").asLong()).isZero();
-        assertThat(plain.at("/entries/1/blocks/0/text").asString()).isEqualTo("Let me look at the greeting.");
-        assertThat(plain.at("/entries/1/blocks/1/name").asString()).isEqualTo("read_file");
-        assertThat(plain.at("/entries/1/blocks/1/input").size()).as("only what it was for").isEqualTo(1);
+        // The plan as written for them, without how it will be built.
+        assertThat(plain.at("/entries/1/blocks/0/input/summary").asString()).isEqualTo(PLAN.get("summary"));
+        assertThat(plain.at("/entries/1/blocks/0/input/technical_notes").isMissingNode()).isTrue();
+        assertThat(plain.at("/entries/4/blocks/0/text").asString()).isEqualTo("Let me look at the greeting.");
+        assertThat(plain.at("/entries/4/blocks/1/name").asString()).isEqualTo("read_file");
+        assertThat(plain.at("/entries/4/blocks/1/input").size()).as("only what it was for").isEqualTo(1);
         // A step without a purpose says which part of the WMS it was in, never which file.
-        assertThat(plain.at("/entries/3/blocks/0/input/purpose").isMissingNode()).isTrue();
-        assertThat(plain.at("/entries/1/blocks/1/input/purpose").asString()).isEqualTo("Checking what dock doors are called today");
-        assertThat(plain.at("/entries/2/blocks/0/content").asString()).as("what was in it").isEmpty();
-        assertThat(plain.at("/entries/5/blocks/0/input/headline").asString()).as("the summary").isEqualTo("Doors are gates now.");
+        assertThat(plain.at("/entries/6/blocks/0/input/purpose").isMissingNode()).isTrue();
+        assertThat(plain.at("/entries/4/blocks/1/input/purpose").asString()).isEqualTo("Checking what dock doors are called today");
+        assertThat(plain.at("/entries/5/blocks/0/content").asString()).as("what was in it").isEmpty();
+        assertThat(plain.at("/entries/8/blocks/0/input/headline").asString()).as("the summary").isEqualTo("Doors are gates now.");
         assertThat(plain.toString()).doesNotContain("docs/gates.txt").doesNotContain("Door 1");
 
         JsonNode developer = json(mvc.perform(get("/api/builder/changes/" + id)).andReturn().getResponse().getContentAsString());
         assertThat(developer.get("developer").asBoolean()).isTrue();
         assertThat(developer.at("/files/0").asString()).isEqualTo("M docs/gates.txt");
-        assertThat(developer.at("/entries/1/blocks/1/input/path").asString()).isEqualTo("docs/gates.txt");
+        assertThat(developer.at("/entries/4/blocks/1/input/path").asString()).isEqualTo("docs/gates.txt");
+        assertThat(developer.at("/entries/1/blocks/0/input/technical_notes").asString()).isEqualTo(PLAN.get("technical_notes"));
     }
 
     @Test
@@ -910,10 +1044,39 @@ class BuilderTest {
     private String changed(String path, String from, String to) throws Exception {
         llm.uses(null, ScriptedLlm.call("e1", "edit_file", Map.of("path", path, "old_text", from, "new_text", to)));
         llm.uses(null, ScriptedLlm.call("e9", "report_change", SUMMARY));
-        String id = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"text\":\"Change " + path + "\"}")).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
+        String id = building("Change " + path);
         assertThat(settled(id).at("/files").valueStream().map(JsonNode::asString).toList()).containsExactly("M " + path);
         return id;
+    }
+
+    /** A plan for the agent to propose; its technical notes name a file, as they would. */
+    private static final Map<String, Object> PLAN = Map.of("summary", "Change the docs so they read better.",
+            "requirements", List.of(Map.of("requirement", "The docs say it more kindly")),
+            "changes", List.of(Map.of("area", "Docs", "what", "Kinder words.")),
+            "technical_notes", "Edit docs/gates.txt and docs/hello.txt.");
+
+    /** Asks for a change request. */
+    private String create(String text) throws Exception {
+        return json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("text", text))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
+    }
+
+    /**
+     * Asks for a change request and approves the agent's plan for it, as people do before anything is built; the agent
+     * then builds with the replies scripted before this.
+     */
+    private String building(String text) throws Exception {
+        llm.first(() -> ScriptedLlm.reply(Llm.Stop.TOOL_USE, List.of(ScriptedLlm.call("plan", "propose_plan", PLAN))));
+        String id = create(text);
+        assertThat(settled(id).at("/plan/latest").asString()).isEqualTo("plan");
+        approve(id, "plan");
+        return id;
+    }
+
+    private void approve(String id, String plan) throws Exception {
+        mvc.perform(post("/api/builder/changes/" + id + "/plan/approve").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"callId\":\"" + plan + "\"}")).andExpect(status().isAccepted());
     }
 
     /** A summary for a run that built something to finish with. */

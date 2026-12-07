@@ -188,7 +188,7 @@ public class BuilderRunner {
             BuilderAgent agent = new BuilderAgent(llm, new BuilderTools(settings.checks()), settings.maxSteps());
             BuilderAgent.Outcome outcome;
             try {
-                outcome = agent.run(conversation, workspace, new BuilderAgent.Listener() {
+                outcome = agent.run(conversation, workspace, change.isPlanning(), new BuilderAgent.Listener() {
                     @Override
                     public void agent(Llm.Reply reply) {
                         service.agentSaid(id, reply);
@@ -206,12 +206,13 @@ public class BuilderRunner {
             attention = switch (outcome) {
                 case ANSWERED -> ChangeRequest.Attention.FINISHED;
                 case ASKING -> ChangeRequest.Attention.QUESTIONS;
+                case PLANNED -> ChangeRequest.Attention.PLAN_READY;
                 // They stopped it themselves; they know.
                 case STOPPED -> null;
                 default -> ChangeRequest.Attention.PROBLEM;
             };
             problem = switch (outcome) {
-                case ANSWERED, ASKING -> null;
+                case ANSWERED, ASKING, PLANNED -> null;
                 case STOPPED -> "Stopped as asked. Send a message to carry on.";
                 case OUT_OF_STEPS -> "The agent took " + settings.maxSteps() + " steps without finishing. Send a message to let it carry on.";
                 case REFUSED -> "Claude declined to carry on with this request.";

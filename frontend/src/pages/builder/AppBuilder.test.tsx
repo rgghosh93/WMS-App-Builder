@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ const SUMMARY: ChangeSummary = {
   requestedBy: 'BOSS',
   createdAt: '2026-11-23T10:00:00Z',
   updatedAt: '2026-11-23T10:05:00Z',
+  planning: false,
 };
 
 function detail(working: boolean, extra: Partial<ChangeDetail> = {}): ChangeDetail {
@@ -56,6 +57,7 @@ function detail(working: boolean, extra: Partial<ChangeDetail> = {}): ChangeDeta
     developer: true,
     testData: null,
     regression: null,
+    plan: { latest: 'p0', approvedId: 'p0', approvedBy: 'BOSS', approvedAt: '2026-11-23T10:02:00Z' },
     ...extra,
   };
 }
@@ -122,6 +124,10 @@ beforeEach(() => {
         });
         return json(current, 202);
       }
+      if (path.endsWith('/plan/approve')) {
+        current = detail(true, { change: { ...SUMMARY, working: true, planning: false } });
+        return json(current, 202);
+      }
       if (path.endsWith('/accept')) {
         current = detail(false, { change: { ...SUMMARY, status: 'ACCEPTED' }, accepted: { at: '2026-11-23T11:00:00Z', by: 'BOSS', into: 'builder', upToDate: true } });
         return json(current);
@@ -137,7 +143,118 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** A change request being planned: the agent proposed a plan, was asked for more, and proposed it again. */
+function planning(): ChangeDetail {
+  const plan = (summary: string) => ({
+    summary,
+    requirements: [{ requirement: 'Receiving asks for the temperature of chilled items', detail: 'Between -30 and 30 °C' }],
+    changes: [{ area: 'Handheld Receiving', what: 'A temperature step.' }],
+    acceptance: ['Receive a chilled item and give its temperature'],
+    out_of_scope: ['Frozen items'],
+    technical_notes: 'A new column on receipts.',
+  });
+  return detail(false, {
+    change: { ...SUMMARY, planning: true },
+    files: [],
+    plan: { latest: 'p2', approvedId: null, approvedBy: null, approvedAt: null },
+    entries: [
+      { seq: 1, role: 'PERSON', blocks: [{ type: 'text', text: 'Ask for the temperature when receiving' }], model: null, at: '' },
+      { seq: 2, role: 'AGENT', blocks: [{ type: 'tool_call', id: 'p1', name: 'propose_plan', input: plan('Temperatures on receipt.') }], model: null, at: '' },
+      { seq: 3, role: 'RESULTS', blocks: [{ type: 'tool_result', callId: 'p1', content: 'The plan is shown to them to approve.', error: false }], model: null, at: '' },
+      { seq: 4, role: 'PERSON', blocks: [{ type: 'text', text: 'Only for chilled items' }], model: null, at: '' },
+      { seq: 5, role: 'AGENT', blocks: [{ type: 'tool_call', id: 'p2', name: 'propose_plan', input: plan('Temperatures for chilled items.') }], model: null, at: '' },
+      { seq: 6, role: 'RESULTS', blocks: [{ type: 'tool_result', callId: 'p2', content: 'The plan is shown to them to approve.', error: false }], model: null, at: '' },
+    ],
+  });
+}
+
 describe('App Builder', () => {
+  it('sends screenshots with what you say, chosen or pasted', async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    show('/builder/c1');
+    const box = await screen.findByLabelText('Reply to the agent');
+    await user.upload(screen.getByLabelText('Pictures to add'), new File(['PNGDATA'], 'receiving.png', { type: 'image/png' }));
+    const waiting = await screen.findByRole('list', { name: 'Pictures to send' });
+    expect(within(waiting).getByRole('img', { name: 'receiving.png' })).toBeInTheDocument();
+
+    // Something that isn't a picture is refused.
+    await user.upload(screen.getByLabelText('Pictures to add'), new File(['x'], 'notes.txt', { type: 'text/plain' }));
+    expect(await screen.findByText(/notes.txt isn't a picture/)).toBeInTheDocument();
+
+    fireEvent.paste(box, { clipboardData: { files: [new File(['GIFDATA'], 'pasted.gif', { type: 'image/gif' })] } });
+    expect(await within(waiting).findByRole('img', { name: 'pasted.gif' })).toBeInTheDocument();
+    await user.click(within(waiting).getByRole('button', { name: 'Remove pasted.gif' }));
+    expect(within(waiting).queryByRole('img', { name: 'pasted.gif' })).not.toBeInTheDocument();
+
+    await user.type(box, 'This screen needs a temperature');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(sent).toEqual([
+      {
+        method: 'POST',
+        path: '/api/builder/changes/c1/messages',
+        body: { text: 'This screen needs a temperature', images: [{ name: 'receiving.png', mediaType: 'image/png', data: btoa('PNGDATA') }] },
+      },
+    ]);
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Pictures to send' })).not.toBeInTheDocument());
+  });
+
+  it('shows the pictures people added in the conversation', async () => {
+    const base = detail(false);
+    current = {
+      ...base,
+      entries: [
+        {
+          seq: 1,
+          role: 'PERSON',
+          blocks: [{ type: 'text', text: 'Like this' }, { type: 'image', id: 'i1', mediaType: 'image/png', name: 'receiving.png' }],
+          model: null,
+          at: '',
+        },
+        ...base.entries.slice(1),
+      ],
+    };
+    show('/builder/c1');
+    const picture = await screen.findByRole('img', { name: 'receiving.png' });
+    expect(picture).toHaveAttribute('src', '/api/builder/changes/c1/images/i1');
+    expect(picture.closest('a')).toHaveAttribute('href', '/api/builder/changes/c1/images/i1');
+  });
+
+  it("shows the agent's plan to read, and builds only once it is approved", async () => {
+    const user = userEvent.setup();
+    current = planning();
+    show('/builder/c1');
+    expect(await screen.findByRole('group', { name: 'Plan for your approval' })).toHaveTextContent('Temperatures for chilled items.');
+    expect(screen.getByRole('group', { name: 'Earlier plan, replaced by a newer one' })).toBeInTheDocument();
+    expect(screen.getByText('Planning', { selector: '.stage' })).toBeInTheDocument();
+    expect(screen.getByText(/The plan is ready/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Reply to the agent')).toHaveAttribute('placeholder', 'Ask about the plan, or say what to change or add');
+    // Nothing is built yet, so there is nothing to preview or accept.
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Preview' })).not.toBeInTheDocument();
+
+    const card = screen.getByRole('group', { name: 'Plan for your approval' });
+    await user.click(within(card).getByRole('button', { name: 'Open plan' }));
+    const page = screen.getByRole('dialog');
+    expect(page).toHaveTextContent('Functional requirements');
+    expect(page).toHaveTextContent('FR-1Receiving asks for the temperature of chilled items');
+    expect(page).toHaveTextContent('Frozen items');
+    // How it is built is for developer mode.
+    expect(page).not.toHaveTextContent('Technical notes');
+    await user.click(within(page).getByRole('button', { name: 'Approve plan and build' }));
+    expect(sent).toEqual([{ method: 'POST', path: '/api/builder/changes/c1/plan/approve', body: { callId: 'p2' } }]);
+    expect(await screen.findByText('Building', { selector: '.stage' })).toBeInTheDocument();
+  });
+
+  it("can't approve a plan while the agent has questions waiting", async () => {
+    current = {
+      ...planning(),
+      questions: { callId: 'q1', intro: null, questions: [{ question: 'Which owners?', options: [], multiple: false, recommended: null }] },
+    };
+    show('/builder/c1');
+    const card = await screen.findByRole('group', { name: 'Plan for your approval' });
+    expect(within(card).queryByRole('button', { name: 'Approve plan and build' })).not.toBeInTheDocument();
+  });
+
   it('starts a change request from what someone describes', async () => {
     const user = userEvent.setup();
     show('/builder');

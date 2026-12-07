@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Archive, CheckCircle2, Database, ExternalLink, FlaskConical, Hammer, MessageCircleQuestion, Play, Plus, RotateCcw, Send, ShieldAlert, Square } from 'lucide-react';
+import { Archive, CheckCircle2, Database, ExternalLink, FlaskConical, Hammer, ImagePlus, MessageCircleQuestion, Play, Plus, RotateCcw, Send, ShieldAlert, Square, X } from 'lucide-react';
 import {
   acceptChange,
   answerQuestions,
+  approvePlan,
   discardChange,
   reopenChange,
   builderStatus,
   getChange,
+  imageUrl,
   listChanges,
   markSeen,
   sayToAgent,
@@ -22,12 +24,15 @@ import {
   type Regression,
   type ChangeSummary,
   type Entry,
+  type Picture,
 } from '../../api/builder';
+import { attach, PICTURE_TYPES, PICTURES_AT_A_TIME, type Attached } from './pictures';
 import { errorMessage } from '../../api/http';
 import { QuestionsModal } from './QuestionsModal';
 import { BUILDER_SEEN } from './NotificationBell';
 import { RichText } from './RichText';
 import { readReport, SummaryCard } from './ChangeSummary';
+import { PlanCard, readPlan, type PlanState } from './PlanCard';
 
 const DEV_MODE = 'wms.builder.developerMode';
 
@@ -155,7 +160,8 @@ function ChangeList({ label, changes, openId }: { label: string; changes: Change
           >
             <span className="builder__item-title">{change.title}</span>
             <span className="muted builder__item-sub">
-              {change.number} · {change.working ? 'Agent working' : STATUS_LABEL[change.status]} · {change.requestedBy}
+              {change.number} · {change.working ? 'Agent working' : change.planning && change.status === 'DRAFTING' ? 'Planning' : STATUS_LABEL[change.status]}{' '}
+              · {change.requestedBy}
             </span>
           </Link>
         </li>
@@ -168,14 +174,16 @@ function NewChange({ onStarted }: { onStarted: (detail: ChangeDetail) => void })
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const send = async (text: string) => {
+  const send = async (text: string, pictures: Picture[]) => {
     setSending(true);
     setError(null);
     try {
-      onStarted(await startChange(text));
+      onStarted(await startChange(text, pictures));
+      return true;
     } catch (e) {
       setError(errorMessage(e));
       setSending(false);
+      return false;
     }
   };
 
@@ -186,7 +194,7 @@ function NewChange({ onStarted }: { onStarted: (detail: ChangeDetail) => void })
         Say it the way you'd tell a colleague, for example: "When receiving chilled items, ask for the temperature on arrival and
         don't let the LPN close without it."
       </p>
-      <Composer label="Describe the change" busy={sending} onSend={send} placeholder="Describe the change" />
+      <Composer label="Describe the change" busy={sending} onSend={send} placeholder="Describe the change" wordsNeeded />
       {error && <p className="form__error">{error}</p>}
     </div>
   );
@@ -247,11 +255,11 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
     end.current?.scrollIntoView?.({ block: 'end' });
   }, [entryCount, working]);
 
-  const say = async (text: string) => {
+  const say = async (text: string, pictures: Picture[] = []) => {
     setSending(true);
     setSendError(null);
     try {
-      const updated = await sayToAgent(id, text);
+      const updated = await sayToAgent(id, text, pictures);
       setDetail(updated);
       wasWorking.current = updated.change.working;
       onChanged();
@@ -300,7 +308,10 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
         <div>
           <h2>{detail.change.title}</h2>
           <p className="muted">
-            {detail.change.number} · asked by {detail.change.requestedBy}
+            {detail.change.number} · asked by {detail.change.requestedBy} ·{' '}
+            <span className={`stage stage--${detail.change.planning ? 'planning' : 'building'}`}>
+              {detail.change.planning ? 'Planning' : 'Building'}
+            </span>
           </p>
         </div>
         {detail.discarded ? (
@@ -355,6 +366,14 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
           )}
         </>
       )}
+      {detail.change.planning && !working && !detail.questions && !detail.discarded && detail.plan.latest && (
+        <div className="builder__waiting" role="status">
+          <MessageCircleQuestion size={18} aria-hidden="true" />
+          <span>
+            The plan is ready. Read it, then approve it to start building, or tell the agent what to change or add.
+          </span>
+        </div>
+      )}
       {detail.accepted && <AcceptedNote detail={detail} />}
       {detail.regression && (
         <RegressionPanel
@@ -379,7 +398,18 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
             </li>
           ) : (
             <li key={turn.entry.seq} className={turn.entry.role === 'PERSON' ? 'turn turn--person' : 'turn turn--agent'}>
-              <EntryView entry={turn.entry} results={results} change={detail.change} technical={technical} />
+              <EntryView
+                entry={turn.entry}
+                results={results}
+                change={detail.change}
+                technical={technical}
+                planState={(callId) => planState(detail, callId)}
+                onApprovePlan={
+                  detail.change.planning && !working && !detail.questions && !detail.discarded
+                    ? (callId) => act(() => approvePlan(id, callId), onChanged)
+                    : null
+                }
+              />
             </li>
           ),
         )}
@@ -410,7 +440,9 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
               ? 'You can reply once the agent has finished'
               : detail.questions
                 ? 'Or answer the questions in your own words'
-                : 'Reply, or ask for more changes'
+                : detail.change.planning && detail.plan.latest
+                  ? 'Ask about the plan, or say what to change or add'
+                  : 'Reply, or ask for more changes'
           }
           busy={sending}
           disabled={working}
@@ -642,13 +674,13 @@ function ChangeActions({
         <Archive size={16} aria-hidden="true" />
         Discard
       </button>
-      {status?.previews && !detail.preview && (
+      {detail.change.planning ? null : status?.previews && !detail.preview && (
         <button type="button" className="button" onClick={onPreview} disabled={busy || nothing}>
           <Play size={16} aria-hidden="true" />
           Preview
         </button>
       )}
-      <button
+      {!detail.change.planning && <button
         type="button"
         className="button button--primary"
         onClick={() => setConfirming(true)}
@@ -665,7 +697,7 @@ function ChangeActions({
       >
         <CheckCircle2 size={16} aria-hidden="true" />
         {detail.accepted && !acceptedAsIs ? 'Accept again' : 'Accept'}
-      </button>
+      </button>}
     </div>
   );
 }
@@ -893,25 +925,39 @@ function PreviewSignIn({ signIn }: { signIn: NonNullable<NonNullable<ChangeDetai
   );
 }
 
+/** Where one of the agent's plans stands: approved, the one to approve now, or replaced by a later one. */
+function planState(detail: ChangeDetail, callId: string): PlanState {
+  if (detail.plan.approvedId === callId) return 'approved';
+  if (detail.change.planning && detail.plan.latest === callId) return 'current';
+  return 'replaced';
+}
+
 function EntryView({
   entry,
   results,
   change,
   technical,
+  planState: stateOf,
+  onApprovePlan,
 }: {
   entry: Entry;
   results: Map<string, Extract<Block, { type: 'tool_result' }>>;
   change: ChangeSummary;
   technical: boolean;
+  planState: (callId: string) => PlanState;
+  /** Approves a plan; none while one can't be approved. */
+  onApprovePlan: ((callId: string) => Promise<void>) | null;
 }) {
   const texts = entry.blocks.filter((b): b is Extract<Block, { type: 'text' }> => b.type === 'text' && b.text.trim() !== '');
   const allCalls = entry.blocks.filter((b): b is Extract<Block, { type: 'tool_call' }> => b.type === 'tool_call');
   const asked = allCalls.find((call) => call.name === 'ask_questions');
   const reported = allCalls.find((call) => call.name === 'report_change');
-  const calls = allCalls.filter((call) => call !== asked && call !== reported);
+  const planned = allCalls.find((call) => call.name === 'propose_plan' && results.get(call.id)?.error === false);
+  const calls = allCalls.filter((call) => call !== asked && call !== reported && call !== planned);
+  const pictures = entry.blocks.filter((b): b is Extract<Block, { type: 'image' }> => b.type === 'image');
   // Answers to the agent's questions are kept as a tool result; they are what the person said.
   const answers =
-    entry.role === 'PERSON' && texts.length === 0
+    entry.role === 'PERSON' && texts.length === 0 && !entry.blocks.some((b) => b.type === 'image')
       ? entry.blocks.filter((b): b is Extract<Block, { type: 'tool_result' }> => b.type === 'tool_result')
       : [];
   return (
@@ -930,7 +976,26 @@ function EntryView({
           {answer.content}
         </p>
       ))}
+      {pictures.length > 0 && (
+        <div className="turn__pictures">
+          {pictures.map((picture, i) => (
+            <a key={picture.id} href={imageUrl(change.id, picture.id)} target="_blank" rel="noreferrer" title="Open the picture full size">
+              <img src={imageUrl(change.id, picture.id)} alt={picture.name ?? `Picture ${i + 1}`} loading="lazy" />
+            </a>
+          ))}
+        </div>
+      )}
       {asked && <AskedQuestions call={asked} answered={results.has(asked.id)} />}
+      {planned && (
+        <PlanCard
+          plan={readPlan(planned.input)}
+          state={stateOf(planned.id)}
+          title={change.title}
+          number={change.number}
+          technical={technical}
+          onApprove={onApprovePlan ? () => onApprovePlan(planned.id) : null}
+        />
+      )}
       {reported && <SummaryCard report={readReport(reported.input)} title={change.title} number={change.number} />}
       {calls.length > 0 && !technical && <WorkLine calls={calls} results={results} />}
       {calls.length > 0 && technical && (
@@ -989,6 +1054,9 @@ type ToolCall = Extract<Block, { type: 'tool_call' }>;
  * The conversation as shown. Outside developer mode, a run of the agent's turns in which it only worked, saying nothing,
  * is one bubble of what it did, not a bubble per step.
  */
+/** What the agent puts to the person, shown as it is rather than as work. */
+const SHOWN_CALLS = ['ask_questions', 'report_change', 'propose_plan'];
+
 function turns(entries: Entry[], technical: boolean): ({ entry: Entry } | { key: string; work: ToolCall[] })[] {
   const out: ({ entry: Entry } | { key: string; work: ToolCall[] })[] = [];
   for (const entry of entries) {
@@ -997,7 +1065,7 @@ function turns(entries: Entry[], technical: boolean): ({ entry: Entry } | { key:
       !technical &&
       entry.role === 'AGENT' &&
       entry.blocks.every(
-        (b) => (b.type === 'text' && b.text.trim() === '') || (b.type === 'tool_call' && b.name !== 'ask_questions' && b.name !== 'report_change'),
+        (b) => (b.type === 'text' && b.text.trim() === '') || (b.type === 'tool_call' && !SHOWN_CALLS.includes(b.name)),
       );
     const calls = entry.blocks.filter((b): b is ToolCall => b.type === 'tool_call');
     const last = out.at(-1);
@@ -1139,21 +1207,47 @@ function Composer({
   placeholder,
   busy,
   disabled = false,
+  wordsNeeded = false,
   onSend,
 }: {
   label: string;
   placeholder: string;
   busy: boolean;
   disabled?: boolean;
-  onSend: (text: string) => Promise<boolean | void>;
+  /** Pictures can't be sent on their own: a new change request starts from words. */
+  wordsNeeded?: boolean;
+  onSend: (text: string, pictures: Picture[]) => Promise<boolean | void>;
 }) {
   const [text, setText] = useState('');
+  const [pictures, setPictures] = useState<Attached[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const chooser = useRef<HTMLInputElement>(null);
+  const ready = text.trim() !== '' || (!wordsNeeded && pictures.length > 0);
+
+  const add = async (files: File[]) => {
+    setProblem(null);
+    if (files.length === 0) return;
+    if (pictures.length + files.length > PICTURES_AT_A_TIME) {
+      setProblem(`Add at most ${PICTURES_AT_A_TIME} pictures at a time.`);
+      return;
+    }
+    try {
+      const added = await Promise.all(files.map(attach));
+      setPictures((now) => [...now, ...added].slice(0, PICTURES_AT_A_TIME));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (!text.trim() || busy || disabled) return;
-    const sent = await onSend(text.trim());
-    if (sent !== false) setText('');
+    if (!ready || busy || disabled) return;
+    const sent = await onSend(text.trim(), pictures);
+    if (sent !== false) {
+      setText('');
+      setPictures([]);
+      setProblem(null);
+    }
   };
 
   const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1161,6 +1255,14 @@ function Composer({
       event.preventDefault();
       void submit();
     }
+  };
+
+  // A screenshot pasted into the box is added as a picture.
+  const paste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'));
+    if (files.length === 0) return;
+    event.preventDefault();
+    void add(files);
   };
 
   return (
@@ -1173,10 +1275,52 @@ function Composer({
         disabled={disabled}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={keys}
+        onPaste={paste}
       />
+      {pictures.length > 0 && (
+        <ul className="composer__pictures" aria-label="Pictures to send">
+          {pictures.map((picture, i) => (
+            <li key={i}>
+              <img src={picture.url} alt={picture.name ?? `Picture ${i + 1}`} />
+              <button
+                type="button"
+                className="icon-button composer__remove"
+                aria-label={`Remove ${picture.name ?? `picture ${i + 1}`}`}
+                onClick={() => setPictures((now) => now.filter((_, at) => at !== i))}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {problem && <p className="form__error">{problem}</p>}
       <div className="composer__bar">
-        <span className="muted">Ctrl+Enter to send</span>
-        <button type="submit" className="button button--primary" disabled={busy || disabled || !text.trim()}>
+        <span className="composer__extras">
+          <input
+            ref={chooser}
+            type="file"
+            accept={PICTURE_TYPES.join(',')}
+            multiple
+            hidden
+            aria-label="Pictures to add"
+            onChange={(e) => {
+              void add(Array.from(e.target.files ?? []));
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            className="button button--quiet"
+            onClick={() => chooser.current?.click()}
+            disabled={disabled || busy || pictures.length >= PICTURES_AT_A_TIME}
+          >
+            <ImagePlus size={16} aria-hidden="true" />
+            Add picture
+          </button>
+          <span className="muted">Paste a screenshot, or Ctrl+Enter to send</span>
+        </span>
+        <button type="submit" className="button button--primary" disabled={busy || disabled || !ready}>
           <Send size={16} aria-hidden="true" />
           {busy ? 'Sending…' : 'Send'}
         </button>

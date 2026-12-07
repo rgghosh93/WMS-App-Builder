@@ -30,11 +30,13 @@ public class BuilderService {
     private final ObjectMapper mapper;
     private final PreviewManager previews;
     private final TestDataService testData;
+    private final ChangeImageRepository images;
 
     public BuilderService(ChangeRequestRepository changes, ChangeEntryRepository entries, BuilderSettings settings,
-                          ObjectMapper mapper, PreviewManager previews, TestDataService testData) {
+                          ObjectMapper mapper, PreviewManager previews, TestDataService testData, ChangeImageRepository images) {
         this.changes = changes;
         this.entries = entries;
+        this.images = images;
         this.settings = settings;
         this.mapper = mapper;
         this.previews = previews;
@@ -48,8 +50,18 @@ public class BuilderService {
     public record Status(boolean enabled, String model, boolean checks, boolean previews, String acceptBranch) {
     }
 
+    /** @param planning no plan is approved yet, so nothing is built */
     public record Summary(UUID id, String number, String title, ChangeRequest.Status status, boolean working,
-                          String requestedBy, Instant createdAt, Instant updatedAt) {
+                          String requestedBy, Instant createdAt, Instant updatedAt, boolean planning) {
+    }
+
+    /**
+     * Where the change request's plan is.
+     *
+     * @param latest     the agent's latest plan, its propose_plan call; none until it has proposed one
+     * @param approvedId the plan that was approved; none if none was, or from before plans
+     */
+    public record Plan(String latest, String approvedId, String approvedBy, Instant approvedAt) {
     }
 
     /**
@@ -59,7 +71,7 @@ public class BuilderService {
     public record Detail(Summary change, List<EntryView> entries, List<String> files, String branch, String lastProblem,
                          long inputTokens, long outputTokens, Accepted accepted, PreviewManager.View preview, Pending questions,
                          Discarded discarded, boolean developer, TestDataService.View testData,
-                         RegressionTests.View regression) {
+                         RegressionTests.View regression, Plan plan) {
     }
 
     /** Who closed it, when and why. */
@@ -143,16 +155,35 @@ public class BuilderService {
                 change.isWorking() || closed(change) ? null : pending(kept),
                 closed(change) ? new Discarded(change.getDiscardedAt(), change.getDiscardedBy(), change.getDiscardReason()) : null,
                 developer, preview == null ? null : testData.view(id, developer),
-                RegressionTests.view(change, head, developer, mapper));
+                RegressionTests.view(change, head, developer, mapper),
+                new Plan(latestPlan(kept), change.getPlanCallId(), change.getPlanApprovedBy(),
+                        change.isPlanning() ? null : change.getPlanApprovedAt()));
+    }
+
+    /** Most pictures in one message. */
+    static final int PICTURES_AT_A_TIME = 5;
+    /** Most pictures in one change request: each is sent to the agent every time it is asked something. */
+    static final int MOST_PICTURES = 20;
+    /** Largest picture, in bytes: the most the model takes. */
+    static final int LARGEST_PICTURE = 3_750_000;
+
+    /**
+     * A picture someone adds to what they say, usually a screenshot.
+     *
+     * @param data the picture, base64
+     */
+    public record Picture(String name, String mediaType, String data) {
     }
 
     /** A new change request, with what the person asked for. The agent is to start on it. */
     @Transactional
-    public UUID create(String text, String userCode) {
+    public UUID create(String text, List<Picture> pictures, String userCode) {
         requireEnabled();
+        List<Decoded> decoded = decode(pictures, 0);
         Instant now = Instant.now();
         ChangeRequest change = changes.save(new ChangeRequest(changes.nextNumber(), title(text), userCode, now));
-        add(change.getId(), ChangeEntry.Role.PERSON, List.of(new Llm.Text(text.strip())), null, null, null, now);
+        changes.flush();
+        add(change.getId(), ChangeEntry.Role.PERSON, said(change.getId(), text, decoded, userCode, now), null, null, null, now);
         changes.flush();
         start(change.getId(), now);
         return change.getId();
@@ -160,16 +191,102 @@ public class BuilderService {
 
     /** The person says more; the agent is to carry on. Said while it is waiting for answers, it is the answer. */
     @Transactional
-    public void say(UUID id, String text) {
+    public void say(UUID id, String text, List<Picture> pictures, String userCode) {
         requireEnabled();
         requireOpen(find(id));
+        List<Decoded> decoded = decode(pictures, images.countByChangeId(id));
         Pending waiting = pending(entries.findByChangeIdOrderBySeq(id));
         Instant now = Instant.now();
         start(id, now);
-        List<Llm.Block> said = waiting == null ? List.of(new Llm.Text(text.strip()))
-                : List.of(new Llm.ToolResult(waiting.callId(), "They answered in their own words instead; see their message.", false),
-                        new Llm.Text(text.strip()));
+        List<Llm.Block> said = new ArrayList<>();
+        if (waiting != null) {
+            said.add(new Llm.ToolResult(waiting.callId(), "They answered in their own words instead; see their message.", false));
+        }
+        said.addAll(said(id, text, decoded, userCode, now));
         add(id, ChangeEntry.Role.PERSON, said, null, null, null, now);
+    }
+
+    /** A picture as it was sent, checked. */
+    private record Decoded(String name, String mediaType, byte[] bytes, String data) {
+    }
+
+    /** What the person said: their words, then their pictures, kept apart and referred to. */
+    private List<Llm.Block> said(UUID id, String text, List<Decoded> pictures, String userCode, Instant now) {
+        List<Llm.Block> blocks = new ArrayList<>();
+        if (text != null && !text.isBlank()) {
+            blocks.add(new Llm.Text(text.strip()));
+        }
+        for (Decoded picture : pictures) {
+            ChangeImage kept = images.save(new ChangeImage(id, picture.mediaType(), picture.name(), picture.bytes().length,
+                    picture.data(), userCode, now));
+            blocks.add(new Llm.Image(kept.getId().toString(), kept.getMediaType(), kept.getName(), null));
+        }
+        return blocks;
+    }
+
+    /** The pictures sent, checked to be pictures the model can look at, within the limits. */
+    static List<Decoded> decode(List<Picture> pictures, long already) {
+        if (pictures == null || pictures.isEmpty()) {
+            return List.of();
+        }
+        if (pictures.size() > PICTURES_AT_A_TIME) {
+            throw ApiException.invalid("Add at most " + PICTURES_AT_A_TIME + " pictures at a time",
+                    java.util.Map.of("images", "at most " + PICTURES_AT_A_TIME));
+        }
+        if (already + pictures.size() > MOST_PICTURES) {
+            throw ApiException.invalid("A change request can have at most " + MOST_PICTURES + " pictures; it has " + already
+                    + " already", java.util.Map.of("images", "at most " + MOST_PICTURES + " in all"));
+        }
+        List<Decoded> decoded = new ArrayList<>();
+        for (int i = 0; i < pictures.size(); i++) {
+            Picture picture = pictures.get(i);
+            String field = "images[" + i + "]";
+            byte[] bytes;
+            try {
+                bytes = picture == null || picture.data() == null ? new byte[0] : java.util.Base64.getDecoder().decode(picture.data().strip());
+            } catch (IllegalArgumentException e) {
+                throw ApiException.invalid("A picture couldn't be read", java.util.Map.of(field, "couldn't be read"));
+            }
+            String type = typeOf(bytes);
+            if (type == null) {
+                throw ApiException.invalid("Pictures can be PNG, JPEG, GIF or WebP", java.util.Map.of(field, "isn't a PNG, JPEG, GIF or WebP picture"));
+            }
+            if (bytes.length > LARGEST_PICTURE) {
+                throw ApiException.invalid("A picture is too big: at most 3.7 MB", java.util.Map.of(field, "is too big"));
+            }
+            String name = picture.name() == null || picture.name().isBlank() ? null : picture.name().strip();
+            if (name != null && name.length() > 200) {
+                name = name.substring(0, 200);
+            }
+            decoded.add(new Decoded(name, type, bytes, java.util.Base64.getEncoder().encodeToString(bytes)));
+        }
+        return decoded;
+    }
+
+    /** What kind of picture the bytes are, from how they start, whatever they were said to be; none if they aren't one. */
+    static String typeOf(byte[] b) {
+        if (b.length > 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
+            return "image/png";
+        }
+        if (b.length > 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) {
+            return "image/jpeg";
+        }
+        if (b.length > 6 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8') {
+            return "image/gif";
+        }
+        if (b.length > 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B'
+                && b[11] == 'P') {
+            return "image/webp";
+        }
+        return null;
+    }
+
+    /** A picture added to the change request, to show it. */
+    @Transactional(readOnly = true)
+    public ChangeImage image(UUID id, UUID imageId) {
+        requireEnabled();
+        find(id);
+        return images.findByIdAndChangeId(imageId, id).orElseThrow(() -> ApiException.notFound("There is no such picture"));
     }
 
     /** The person answers the agent's questions; the agent is to carry on with the answers. */
@@ -211,6 +328,58 @@ public class BuilderService {
         Instant now = Instant.now();
         start(id, now);
         add(id, ChangeEntry.Role.PERSON, List.of(new Llm.ToolResult(callId, text.toString().strip(), false)), null, null, null, now);
+    }
+
+    /**
+     * The person approves the agent's latest plan, {@code callId}; the agent is to build it. Only that plan can be approved,
+     * and only once the agent has finished and has no questions waiting.
+     */
+    @Transactional
+    public void approvePlan(UUID id, String callId, String by) {
+        requireEnabled();
+        ChangeRequest change = find(id);
+        requireOpen(change);
+        if (!change.isPlanning()) {
+            throw ApiException.conflict("The plan is approved already", java.util.Map.of());
+        }
+        if (change.isWorking()) {
+            throw ApiException.conflict("The agent is still working on the plan. Wait for it to finish.", java.util.Map.of());
+        }
+        List<ChangeEntry> kept = entries.findByChangeIdOrderBySeq(id);
+        String latest = latestPlan(kept);
+        if (latest == null) {
+            throw ApiException.conflict("There is no plan to approve yet", java.util.Map.of());
+        }
+        if (!latest.equals(callId)) {
+            throw ApiException.conflict("There is a newer plan. Read that one before approving it.", java.util.Map.of());
+        }
+        if (pending(kept) != null) {
+            throw ApiException.conflict("The agent has questions waiting. Answer them first; it may change the plan.", java.util.Map.of());
+        }
+        Instant now = Instant.now();
+        changes.approvePlan(id, callId, by, now);
+        start(id, now);
+        add(id, ChangeEntry.Role.PERSON, List.of(new Llm.Text(PLAN_APPROVED)), null, null, null, now);
+    }
+
+    /** What the agent is told, in the person's words, when they approve the plan. */
+    static final String PLAN_APPROVED = "I approve the plan. Build it.";
+
+    /** The agent's latest plan, its propose_plan call's id, if it has proposed one. */
+    private String latestPlan(List<ChangeEntry> kept) {
+        String latest = null;
+        for (ChangeEntry entry : kept) {
+            if (entry.getRole() != ChangeEntry.Role.AGENT) {
+                continue;
+            }
+            for (Llm.Block block : blocks(entry)) {
+                if (block instanceof Llm.ToolCall call && call.name().equals(BuilderTools.PLAN)
+                        && BuilderTools.Plan.problem(call.input()) == null) {
+                    latest = call.id();
+                }
+            }
+        }
+        return latest;
     }
 
     /** The last questions the agent asked, if nothing has answered them yet. */
@@ -284,6 +453,7 @@ public class BuilderService {
                 .map(c -> new Notification(c.getId(), c.getNumber(), c.getTitle(), c.getAttention(), switch (c.getAttention()) {
                     case FINISHED -> "The agent has finished. Have a look at what it did.";
                     case QUESTIONS -> "The agent has questions for you before it builds anything.";
+                    case PLAN_READY -> "The agent's plan is ready. Read it, then approve it or say what to change.";
                     case PROBLEM -> c.getLastProblem() == null ? "The agent stopped without finishing." : c.getLastProblem();
                     case TESTS_PASSED -> "The regression tests passed. You can accept it.";
                     case TESTS_FAILED -> "The regression tests found something broken. Have a look before accepting it.";
@@ -319,11 +489,15 @@ public class BuilderService {
         return find(id);
     }
 
-    /** The conversation so far, ready to be carried on. */
+    /** The conversation so far, ready to be carried on, with the pictures people added. */
     @Transactional(readOnly = true)
     List<Llm.Message> conversation(UUID id) {
+        java.util.Map<String, String> pictures = new java.util.HashMap<>();
+        images.findByChangeId(id).forEach(image -> pictures.put(image.getId().toString(), image.getData()));
         return conversation(entries.findByChangeIdOrderBySeq(id).stream()
-                .map(e -> new Llm.Message(e.getRole() == ChangeEntry.Role.AGENT ? Llm.Role.ASSISTANT : Llm.Role.USER, blocks(e), null))
+                .map(e -> new Llm.Message(e.getRole() == ChangeEntry.Role.AGENT ? Llm.Role.ASSISTANT : Llm.Role.USER,
+                        blocks(e).stream().map(b -> b instanceof Llm.Image image ? image.withData(pictures.get(image.id())) : b).toList(),
+                        null))
                 .toList());
     }
 
@@ -466,9 +640,16 @@ public class BuilderService {
      * but only what kind of work it did, not on which code. Test results are just whether they passed.
      */
     private static List<Llm.Block> plainly(List<Llm.Block> blocks, java.util.Map<String, String> tools) {
-        java.util.Set<String> business = java.util.Set.of(BuilderTools.ASK, BuilderTools.REPORT);
+        java.util.Set<String> business = java.util.Set.of(BuilderTools.ASK, BuilderTools.REPORT, BuilderTools.PLAN);
         return blocks.stream().map(block -> switch (block) {
             case Llm.Text text -> text;
+            case Llm.Image image -> image;
+            case Llm.ToolCall call when call.name().equals(BuilderTools.PLAN) -> {
+                // The plan as written for them; how it will be built is for developers.
+                java.util.Map<String, Object> plan = new java.util.LinkedHashMap<>(call.input());
+                plan.remove("technical_notes");
+                yield (Llm.Block) new Llm.ToolCall(call.id(), call.name(), plan);
+            }
             case Llm.ToolCall call when business.contains(call.name()) -> call;
             case Llm.ToolCall call -> {
                 // What kind of step and what it says it is for, never what it worked on.
@@ -495,6 +676,7 @@ public class BuilderService {
     private static List<Llm.Block> shown(List<Llm.Block> blocks) {
         return blocks.stream().map(block -> switch (block) {
             case Llm.Text text -> text;
+            case Llm.Image image -> image;
             case Llm.ToolResult result -> new Llm.ToolResult(result.callId(), cut(result.content()), result.error());
             case Llm.ToolCall call -> {
                 java.util.Map<String, Object> input = new java.util.LinkedHashMap<>();
@@ -531,6 +713,6 @@ public class BuilderService {
 
     private static Summary summary(ChangeRequest c) {
         return new Summary(c.getId(), c.getNumber(), c.getTitle(), c.getStatus(), c.isWorking(), c.getRequestedBy(), c.getCreatedAt(),
-                c.getUpdatedAt());
+                c.getUpdatedAt(), c.isPlanning());
     }
 }

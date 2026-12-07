@@ -3414,6 +3414,96 @@ a.carton__lpn {
   width: min(880px, 100%);
 }
 
+.turn--agent:has(.plan-card) {
+  max-width: 100%;
+}
+
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid #bcd0ef;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.plan-card__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #1f4f9a;
+  font-weight: 600;
+}
+
+.plan-card--approved {
+  border-color: #b7dcc3;
+}
+
+.plan-card--approved .plan-card__head {
+  color: #1d6b35;
+}
+
+.plan-card--replaced {
+  border-style: dashed;
+  opacity: 0.75;
+}
+
+.plan-card--replaced .plan-card__head {
+  color: var(--muted, #666);
+  font-weight: 500;
+}
+
+.plan-card__facts {
+  font-size: 13px;
+}
+
+.plan__requirements {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan__requirements li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+
+.plan__fr {
+  flex: none;
+  min-width: 44px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f4f9a;
+}
+
+.plan__technical {
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+
+.stage {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.stage--planning {
+  background: #e6eefb;
+  color: #1f4f9a;
+}
+
+.stage--building {
+  background: #e3f3e8;
+  color: #1d6b35;
+}
+
 .summary {
   gap: 22px;
 }
@@ -4333,4 +4423,60 @@ a.dash-row:hover {
 
 .builder__tests-bad {
   color: #b42318;
+}
+
+/* Pictures added to the App Builder's conversation, like screenshots. */
+.composer__extras {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.composer__pictures {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.composer__pictures li {
+  position: relative;
+}
+
+.composer__pictures img,
+.turn__pictures img {
+  display: block;
+  height: 72px;
+  max-width: 140px;
+  object-fit: cover;
+  border: 1px solid var(--border, #d9dde3);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.composer__remove {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #d9dde3);
+}
+
+.turn__pictures {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.turn__pictures img {
+  height: 120px;
+  max-width: 220px;
 }

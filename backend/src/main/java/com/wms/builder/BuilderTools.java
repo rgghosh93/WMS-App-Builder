@@ -23,6 +23,9 @@ class BuilderTools {
     static final String CHECKS = "run_checks";
     static final String ASK = "ask_questions";
     static final String REPORT = "report_change";
+    static final String PLAN = "propose_plan";
+    /** The tools that change the WMS, which wait for an approved plan. */
+    static final java.util.Set<String> BUILDING = java.util.Set.of(WRITE, EDIT, CHECKS, REPORT);
     /** What every working step says it is for, in plain words: what people see of it. */
     static final String PURPOSE = "purpose";
     static final List<String> RESULTS = List.of("passed", "failed", "not_checked");
@@ -79,6 +82,24 @@ class BuilderTools {
                                                         "description", "More than one choice can be picked")),
                                                 "recommended", text("The label of the choice you recommend")))))))),
                 List.of("questions")));
+        tools.add(tool(PLAN, "Propose the plan for the change, for the person to read and approve before anything is "
+                + "built: shown to them as a page in warehouse terms, never code. It ends your turn. To change the plan, "
+                + "send the whole plan again.",
+                Map.of("summary", text("A few sentences: what the change will let people do, and why"),
+                        "requirements", list("The functional requirements: what the WMS must do once it is built, one each, "
+                                + "most important first",
+                                object(Map.of("requirement", text("What the WMS must do, in a sentence, like \"Receiving asks "
+                                                + "for the temperature of chilled items\""),
+                                        "detail", text("The rules and exceptions, if there are any"))), List.of("requirement")),
+                        "changes", list("Where in the WMS people will find each change",
+                                object(Map.of("area", text("Where in the WMS, like \"Locations page\" or \"Handheld Move\""),
+                                        "what", text("What will be different there"))), List.of("area", "what")),
+                        "acceptance", list("How they will know it works: what to try and what should happen", text("One check"), null),
+                        "assumptions", list("What you assumed where nobody said", text("One assumption"), null),
+                        "out_of_scope", list("What this change won't do", text("One thing"), null),
+                        "technical_notes", text("For developers only, and never shown to anyone else: how you will build it, "
+                                + "the parts of the code and the database it touches.")),
+                List.of("summary", "requirements", "changes")));
         tools.add(tool(REPORT, "Finish with a summary of what you built, for the person who asked: shown to them as a page "
                 + "in warehouse terms, never code. It ends your turn.",
                 Map.of("headline", text("One or two sentences: what people can now do, and whether it is ready"),
@@ -102,7 +123,7 @@ class BuilderTools {
                                     + "Receiving. Everything if left out.")),
                     List.of("which")));
         }
-        return tools.stream().map(t -> t.name().equals(ASK) || t.name().equals(REPORT) ? t : withPurpose(t)).toList();
+        return tools.stream().map(t -> t.name().equals(ASK) || t.name().equals(REPORT) || t.name().equals(PLAN) ? t : withPurpose(t)).toList();
     }
 
     /** Does what the agent asked and says what came of it. */
@@ -118,6 +139,8 @@ class BuilderTools {
                         Boolean.TRUE.equals(in.get("replace_all")));
                 case REPORT -> throw new Workspace.Refused(java.util.Objects.requireNonNullElse(Report.problem(in),
                         "report_change ends the turn"));
+                case PLAN -> throw new Workspace.Refused(java.util.Objects.requireNonNullElse(Plan.problem(in),
+                        "propose_plan ends the turn"));
                 case ASK -> throw new Workspace.Refused(java.util.Objects.requireNonNullElse(Questions.problem(in),
                         "ask_questions is used on its own, with no other tool in the same turn"));
                 case CHECKS -> {
@@ -212,6 +235,41 @@ class BuilderTools {
                 }
             }
             for (String strings : List.of("try_it", "left_out")) {
+                Object value = input.get(strings);
+                if (value != null && !(value instanceof List<?> list && list.stream().allMatch(String.class::isInstance))) {
+                    return strings + " is a list of sentences";
+                }
+            }
+            return null;
+        }
+    }
+
+    /** Checks the agent's plan: what is wrong with a propose_plan call, or null if nothing is. */
+    static final class Plan {
+        private Plan() {
+        }
+
+        static String problem(Map<String, Object> input) {
+            if (!(input.get("summary") instanceof String summary) || summary.isBlank()) {
+                return "Give a summary";
+            }
+            if (!(input.get("requirements") instanceof List<?> requirements) || requirements.isEmpty()) {
+                return "Give the functional requirements, at least one";
+            }
+            for (Object requirement : requirements) {
+                if (!(requirement instanceof Map<?, ?> each) || !(each.get("requirement") instanceof String text) || text.isBlank()) {
+                    return "Each requirement needs the requirement";
+                }
+            }
+            if (!(input.get("changes") instanceof List<?> changes) || changes.isEmpty()) {
+                return "Say where in the WMS it changes, at least one entry";
+            }
+            for (Object change : changes) {
+                if (!(change instanceof Map<?, ?> each) || !(each.get("area") instanceof String) || !(each.get("what") instanceof String)) {
+                    return "Each change needs an area and what will change there";
+                }
+            }
+            for (String strings : List.of("acceptance", "assumptions", "out_of_scope")) {
                 Object value = input.get(strings);
                 if (value != null && !(value instanceof List<?> list && list.stream().allMatch(String.class::isInstance))) {
                     return strings + " is a list of sentences";

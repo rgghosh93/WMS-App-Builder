@@ -3,9 +3,9 @@ package com.wms.builder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -15,7 +15,7 @@ import com.wms.builder.llm.LlmGateway;
 /** Stands in for Claude in tests: answers each call with the next reply it was given, and keeps what it was sent. */
 class ScriptedLlm implements LlmGateway {
 
-    private final BlockingQueue<Supplier<Llm.Reply>> replies = new LinkedBlockingQueue<>();
+    private final BlockingDeque<Supplier<Llm.Reply>> replies = new LinkedBlockingDeque<>();
     final List<Llm.Request> requests = new CopyOnWriteArrayList<>();
 
     @Override
@@ -40,6 +40,11 @@ class ScriptedLlm implements LlmGateway {
 
     void then(Supplier<Llm.Reply> reply) {
         replies.add(reply);
+    }
+
+    /** A reply that comes before the ones already given. */
+    void first(Supplier<Llm.Reply> reply) {
+        replies.addFirst(reply);
     }
 
     void says(String text) {

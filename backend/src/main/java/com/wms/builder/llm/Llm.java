@@ -60,8 +60,9 @@ public final class Llm {
     @JsonSubTypes({
             @JsonSubTypes.Type(value = Text.class, name = "text"),
             @JsonSubTypes.Type(value = ToolCall.class, name = "tool_call"),
-            @JsonSubTypes.Type(value = ToolResult.class, name = "tool_result")})
-    public sealed interface Block permits Text, ToolCall, ToolResult {
+            @JsonSubTypes.Type(value = ToolResult.class, name = "tool_result"),
+            @JsonSubTypes.Type(value = Image.class, name = "image")})
+    public sealed interface Block permits Text, ToolCall, ToolResult, Image {
     }
 
     public record Text(String text) implements Block {
@@ -71,6 +72,19 @@ public final class Llm {
     public record ToolCall(String id, String name, Map<String, Object> input) implements Block {
         public ToolCall {
             input = input == null ? Map.of() : input;
+        }
+    }
+
+    /**
+     * A picture someone added, such as a screenshot of a screen. It is kept apart from the conversation, which refers to
+     * it by {@code id}.
+     *
+     * @param data the picture, base64; filled in only to send it to the model, never kept with the conversation
+     */
+    public record Image(String id, String mediaType, String name, @JsonIgnore String data) implements Block {
+
+        public Image withData(String data) {
+            return new Image(id, mediaType, name, data);
         }
     }
 

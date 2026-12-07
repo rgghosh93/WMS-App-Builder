@@ -35,6 +35,8 @@ public class ChangeRequest {
         FINISHED,
         /** The agent is waiting for answers to its questions. */
         QUESTIONS,
+        /** The agent has a plan for the person to read and approve before it builds. */
+        PLAN_READY,
         /** The agent stopped without finishing. */
         PROBLEM,
         /** The regression tests someone asked for passed. */
@@ -140,6 +142,17 @@ public class ChangeRequest {
     @Column(name = "tests_report")
     private String testsReport;
 
+    /** The plan that was approved: its propose_plan call. None for change requests from before plans. */
+    @Column(name = "plan_call_id", length = 100)
+    private String planCallId;
+
+    @Column(name = "plan_approved_by", length = 40)
+    private String planApprovedBy;
+
+    /** When the plan was approved; until then the agent only plans. */
+    @Column(name = "plan_approved_at")
+    private Instant planApprovedAt;
+
     protected ChangeRequest() {
         // for JPA
     }
@@ -182,4 +195,10 @@ public class ChangeRequest {
     public Instant getTestsStartedAt() { return testsStartedAt; }
     public Instant getTestsFinishedAt() { return testsFinishedAt; }
     public String getTestsReport() { return testsReport; }
+    public String getPlanCallId() { return planCallId; }
+    public String getPlanApprovedBy() { return planApprovedBy; }
+    public Instant getPlanApprovedAt() { return planApprovedAt; }
+
+    /** The agent is still working out the plan; it can look at the WMS but not change it. */
+    public boolean isPlanning() { return planApprovedAt == null; }
 }

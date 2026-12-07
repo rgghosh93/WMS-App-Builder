@@ -17,7 +17,12 @@ interface ChangeRequestRepository extends JpaRepository<ChangeRequest, UUID> {
 
     List<ChangeRequest> findAllByOrderByUpdatedAtDesc();
 
-    /** Starts the agent on it, unless it already is. */
+    /** Approves the plan proposed in {@code callId}, unless a plan was approved already. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update ChangeRequest c set c.planCallId = :callId, c.planApprovedBy = :by, c.planApprovedAt = :now, c.updatedAt = :now "
+            + "where c.id = :id and c.planApprovedAt is null")
+    int approvePlan(@Param("id") UUID id, @Param("callId") String callId, @Param("by") String by, @Param("now") Instant now);
+
     /** Starts regression tests on {@code commit}, unless they are running already. */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update ChangeRequest c set c.testsState = com.wms.builder.ChangeRequest.TestsState.RUNNING, c.testsCommit = :commit, "
@@ -36,6 +41,7 @@ interface ChangeRequestRepository extends JpaRepository<ChangeRequest, UUID> {
             + "where c.testsState = com.wms.builder.ChangeRequest.TestsState.RUNNING")
     int stopAllTests(@Param("now") Instant now);
 
+    /** Starts the agent on it, unless it already is. */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update ChangeRequest c set c.working = true, c.stopRequested = false, c.lastProblem = null, c.attention = null, "
             + "c.attentionAt = null, c.updatedAt = :now "

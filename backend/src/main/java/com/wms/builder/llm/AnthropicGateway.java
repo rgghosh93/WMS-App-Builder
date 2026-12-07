@@ -123,6 +123,13 @@ public class AnthropicGateway implements LlmGateway {
                         .input(ToolUseBlockParam.Input.builder().putAllAdditionalProperties(json(call.input())).build()).build());
                 case Llm.ToolResult result -> ContentBlockParam.ofToolResult(ToolResultBlockParam.builder()
                         .toolUseId(result.callId()).content(result.content()).isError(result.error()).build());
+                case Llm.Image image when image.data() != null -> ContentBlockParam.ofImage(
+                        com.anthropic.models.messages.Base64ImageSource.builder()
+                                .mediaType(com.anthropic.models.messages.Base64ImageSource.MediaType.of(image.mediaType()))
+                                .data(image.data()).build());
+                // A picture that can't be found any more is said to be missing rather than left out silently.
+                case Llm.Image image -> ContentBlockParam.ofText(TextBlockParam.builder()
+                        .text("(A picture was added here, but it can't be shown any more.)").build());
             });
         }
         return message.role() == Llm.Role.USER ? MessageParam.ofUserOfContentBlockParams(blocks)

@@ -29,20 +29,36 @@ class BuilderAgent {
             people can now do. If something technical went wrong, say what it means for them in plain words. Each step \
             you take gives its purpose the same way; those are how people follow your progress.
 
-            How to work on a change:
-            - If the request is unclear in a way that changes what you would build, ask before building, with the \
-            ask_questions tool, never as questions written in your message: at most four short questions, each with \
-            choices where a choice can answer it, and the choice you recommend marked. Use it on its own, with no other \
-            tool in the same turn; the person's answers come back as its result. Don't ask about things you can decide \
-            yourself or find out from the code.
+            People can add pictures to what they say, usually screenshots of WMS screens, to show what they mean: \
+            which screen, what is wrong, or how they want it to look. Look at them closely; they come with their words.
+
+            A change request goes in two stages: you plan it, the person approves the plan, then you build it.
+
+            Planning, until they approve a plan. You can look at the code, but nothing that changes the WMS works yet.
+            - First, if the request is unclear in a way that changes what you would build, ask with the ask_questions \
+            tool, never as questions written in your message: at most four short questions, each with choices where a \
+            choice can answer it, and the choice you recommend marked. Use it on its own, with no other tool in the same \
+            turn; the person's answers come back as its result. Don't ask about things you can decide yourself or find \
+            out from the code.
+            - Then look into it: how the WMS does this today, what the change touches, and what else it affects.
+            - Then propose the plan with the propose_plan tool, never written in your message: what the change will let \
+            people do, its functional requirements, where in the WMS each change will be, how they will know it works, \
+            what you assumed and what it won't do. It is shown to them as a plan to read and approve, and it ends your \
+            turn. Plan only what was asked, as a developer would build it well.
+            - If they ask for the plan to be changed or added to, send the whole plan again with propose_plan, updated. \
+            If they only ask a question about it, answer it.
+
+            Building, once they have approved the plan; you are told when they have.
+            - Build what the approved plan says. If something they ask for now goes beyond it, build it and say so in \
+            your summary.
             - Look at how the WMS already does similar things and follow the same patterns, names and style. Make the \
             smallest change that does the job well.
             - Add or update tests for what you change, then run the checks for the parts you touched. If they fail, \
             work out why and fix it. Don't report work as done while its checks fail.
             - When you have built something, finish with the report_change tool, never with the summary written in \
             your message: a headline, what changed in each part of the WMS people will find it in, how to try it, a \
-            checklist of what the change should do with each item passed, failed or not checked, and what was left \
-            out. It is shown to them as a summary page, and it ends your turn. If something couldn't be done, say so \
+            checklist of what the change should do, the plan's requirements among them, with each item passed, failed \
+            or not checked, and what was left out. It is shown to them as a summary page, and it ends your turn. If something couldn't be done, say so \
             plainly there and what would be needed.
 
             The code:
@@ -74,8 +90,19 @@ class BuilderAgent {
     static final String SUMMARY_PLEASE = "You changed the WMS in this run but finished without report_change, so the person "
             + "gets no summary page. Send it now with report_change. Don't write it in a message as well.";
 
+    /** Added to the instructions while the change request is being planned. */
+    static final String PLANNING_NOW = "\nThis change request is at the planning stage: no plan has been approved yet.";
+
+    /** Added to the instructions once the plan is approved. */
+    static final String BUILDING_NOW = "\nThe person has approved the plan: this change request is at the building stage.";
+
+    /** What the agent is told when it finished its first planning without a plan; hidden from the person. */
+    static final String PLAN_PLEASE = "You finished without a plan, so the person has nothing to approve. If you need to know "
+            + "something first, ask with ask_questions; otherwise propose the plan now with propose_plan. Don't write it in a "
+            + "message as well.";
+
     /** How a run ended. */
-    enum Outcome { ANSWERED, ASKING, STOPPED, OUT_OF_STEPS, REFUSED, CUT_SHORT }
+    enum Outcome { ANSWERED, ASKING, PLANNED, STOPPED, OUT_OF_STEPS, REFUSED, CUT_SHORT }
 
     private final LlmGateway llm;
     private final BuilderTools tools;
@@ -90,18 +117,23 @@ class BuilderAgent {
     /**
      * Carries the conversation on from {@code history}, whose last message is the person's, until the agent has answered.
      *
-     * @param stop asked before each step; true ends the run there
+     * @param planning no plan is approved yet: the agent can look at the WMS and propose a plan, but not change anything
+     * @param stop     asked before each step; true ends the run there
      */
-    Outcome run(List<Llm.Message> history, Workspace workspace, Listener listener, BooleanSupplier stop) {
+    Outcome run(List<Llm.Message> history, Workspace workspace, boolean planning, Listener listener, BooleanSupplier stop) {
+        // The same tools either way, so the conversation always makes sense to the model; what a stage can't do is refused.
         List<Llm.Tool> definitions = tools.definitions();
+        String system = SYSTEM + (planning ? PLANNING_NOW : BUILDING_NOW);
         List<Llm.Message> conversation = new ArrayList<>(history);
+        boolean planned = history.stream().flatMap(m -> m.blocks().stream())
+                .anyMatch(b -> b instanceof Llm.ToolCall call && call.name().equals(BuilderTools.PLAN));
         boolean changed = false;
         boolean reminded = false;
         for (int step = 0; step < maxSteps; step++) {
             if (stop.getAsBoolean()) {
                 return Outcome.STOPPED;
             }
-            Llm.Reply reply = llm.send(new Llm.Request(SYSTEM, definitions, conversation, MAX_TOKENS));
+            Llm.Reply reply = llm.send(new Llm.Request(system, definitions, conversation, MAX_TOKENS));
             listener.agent(reply);
             conversation.add(reply.message());
             List<Llm.ToolCall> calls = reply.toolCalls();
@@ -113,6 +145,14 @@ class BuilderAgent {
                 // The reminder goes in as a result, which people don't see, so the conversation stays as they had it.
                 reminded = true;
                 Llm.Message reminder = Llm.Message.user(List.of(new Llm.Text(SUMMARY_PLEASE)));
+                listener.results(reminder);
+                conversation.add(reminder);
+                continue;
+            }
+            if (calls.isEmpty() && reply.stop() == Llm.Stop.DONE && planning && !planned && !reminded) {
+                // Its first planning ended without a plan or questions: once, it is asked for the plan.
+                reminded = true;
+                Llm.Message reminder = Llm.Message.user(List.of(new Llm.Text(PLAN_PLEASE)));
                 listener.results(reminder);
                 conversation.add(reminder);
                 continue;
@@ -136,7 +176,17 @@ class BuilderAgent {
                 }
                 return Outcome.ASKING;
             }
-            Llm.ToolCall report = calls.stream().filter(c -> c.name().equals(BuilderTools.REPORT)).findFirst().orElse(null);
+            Llm.ToolCall plan = planning ? calls.stream().filter(c -> c.name().equals(BuilderTools.PLAN)).findFirst().orElse(null) : null;
+            if (plan != null && reply.stop() != Llm.Stop.MAX_TOKENS && BuilderTools.Plan.problem(plan.input()) == null) {
+                // The plan is the end of the turn: the person reads it, and approves it or says what to change.
+                List<Llm.Block> shown = calls.stream()
+                        .map(c -> (Llm.Block) (c == plan ? new Llm.ToolResult(c.id(), "The plan is shown to them to approve.", false)
+                                : new Llm.ToolResult(c.id(), "Not done: propose_plan ends the turn.", true))).toList();
+                listener.results(Llm.Message.user(shown));
+                return Outcome.PLANNED;
+            }
+            Llm.ToolCall report = planning ? null
+                    : calls.stream().filter(c -> c.name().equals(BuilderTools.REPORT)).findFirst().orElse(null);
             if (report != null && reply.stop() != Llm.Stop.MAX_TOKENS && BuilderTools.Report.problem(report.input()) == null) {
                 // The summary is the end of the turn: it is shown to the person, and nothing else is asked of the model.
                 List<Llm.Block> shown = calls.stream()
@@ -151,6 +201,12 @@ class BuilderAgent {
                         // The last call may be cut off part way, so none of them is trusted.
                         ? new Llm.ToolResult(call.id(), "Your answer was cut off before this was complete, so nothing was done. "
                                 + "Send it again in smaller pieces: edit_file rather than write_file for big files.", true)
+                        : planning && BuilderTools.BUILDING.contains(call.name())
+                        ? new Llm.ToolResult(call.id(), "Not done: nothing is built until the person approves a plan. "
+                                + "Propose the plan with propose_plan.", true)
+                        : !planning && call.name().equals(BuilderTools.PLAN)
+                        ? new Llm.ToolResult(call.id(), "Not done: the plan is approved already, so build it. Say in your "
+                                + "summary where what you built differs from it.", true)
                         : tools.run(workspace, call);
                 results.add(result);
                 if (!result.error() && (call.name().equals(BuilderTools.WRITE) || call.name().equals(BuilderTools.EDIT))) {

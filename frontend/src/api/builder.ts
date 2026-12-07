@@ -119,12 +119,39 @@ export interface ChangeSummary {
   requestedBy: string;
   createdAt: string;
   updatedAt: string;
+  /** No plan is approved yet: the agent plans, and builds nothing until one is. */
+  planning: boolean;
+}
+
+/** Where the change request's plan is. */
+export interface PlanStatus {
+  /** The agent's latest plan, its propose_plan call; none until it has proposed one. */
+  latest: string | null;
+  /** The plan that was approved; none if none was, or for change requests from before plans. */
+  approvedId: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
 }
 
 export type Block =
   | { type: 'text'; text: string }
   | { type: 'tool_call'; id: string; name: string; input: Record<string, unknown> }
-  | { type: 'tool_result'; callId: string; content: string; error: boolean };
+  | { type: 'tool_result'; callId: string; content: string; error: boolean }
+  /** A picture someone added, like a screenshot; fetched on its own from {@link imageUrl}. */
+  | { type: 'image'; id: string; mediaType: string; name: string | null };
+
+/** A picture to add to what you say, like a screenshot. */
+export interface Picture {
+  name: string | null;
+  mediaType: string;
+  /** The picture, base64. */
+  data: string;
+}
+
+/** Where a picture added to a change request is shown from. */
+export function imageUrl(changeId: string, imageId: string): string {
+  return `/api/builder/changes/${changeId}/images/${imageId}`;
+}
 
 /** A turn of the conversation: what the person said, what the agent said and did, or what came of what it did. */
 export interface Entry {
@@ -160,6 +187,7 @@ export interface ChangeDetail {
   testData: TestData | null;
   /** The regression tests, once someone has asked for them. */
   regression: Regression | null;
+  plan: PlanStatus;
 }
 
 /** Something a change request you asked for needs from you. */
@@ -167,7 +195,7 @@ export interface BuilderNotification {
   id: string;
   number: string;
   title: string;
-  kind: 'FINISHED' | 'QUESTIONS' | 'PROBLEM' | 'TESTS_PASSED' | 'TESTS_FAILED';
+  kind: 'FINISHED' | 'QUESTIONS' | 'PLAN_READY' | 'PROBLEM' | 'TESTS_PASSED' | 'TESTS_FAILED';
   message: string;
   at: string;
 }
@@ -193,12 +221,16 @@ export function getChange(id: string, signal?: AbortSignal): Promise<ChangeDetai
   return request(`/api/builder/changes/${id}`, { signal });
 }
 
-export function startChange(text: string): Promise<ChangeDetail> {
-  return request('/api/builder/changes', { method: 'POST', body: JSON.stringify({ text }) });
+/** What is said, with any pictures. */
+const said = (text: string, pictures: Picture[]) =>
+  JSON.stringify(pictures.length === 0 ? { text } : { text, images: pictures.map(({ name, mediaType, data }) => ({ name, mediaType, data })) });
+
+export function startChange(text: string, pictures: Picture[] = []): Promise<ChangeDetail> {
+  return request('/api/builder/changes', { method: 'POST', body: said(text, pictures) });
 }
 
-export function sayToAgent(id: string, text: string): Promise<ChangeDetail> {
-  return request(`/api/builder/changes/${id}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
+export function sayToAgent(id: string, text: string, pictures: Picture[] = []): Promise<ChangeDetail> {
+  return request(`/api/builder/changes/${id}/messages`, { method: 'POST', body: said(text, pictures) });
 }
 
 export function stopAgent(id: string): Promise<ChangeDetail> {
@@ -207,6 +239,11 @@ export function stopAgent(id: string): Promise<ChangeDetail> {
 
 export function answerQuestions(id: string, callId: string, answers: Answer[]): Promise<ChangeDetail> {
   return request(`/api/builder/changes/${id}/answers`, { method: 'POST', body: JSON.stringify({ callId, answers }) });
+}
+
+/** Approves the agent's latest plan, {@code callId}; it builds it. */
+export function approvePlan(id: string, callId: string): Promise<ChangeDetail> {
+  return request(`/api/builder/changes/${id}/plan/approve`, { method: 'POST', body: JSON.stringify({ callId }) });
 }
 
 export function discardChange(id: string, reason: string | null): Promise<ChangeDetail> {

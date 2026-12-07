@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertTriangle, Bell, CheckCircle2, FlaskConical, MessageCircleQuestion, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCircle2, FlaskConical, ListChecks, MessageCircleQuestion, ShieldAlert } from 'lucide-react';
 import { builderNotifications, type BuilderNotification } from '../../api/builder';
 import { ApiError } from '../../api/http';
 
@@ -12,6 +12,7 @@ export const BUILDER_SEEN = 'wms:builder-seen';
 const ICON = {
   FINISHED: CheckCircle2,
   QUESTIONS: MessageCircleQuestion,
+  PLAN_READY: ListChecks,
   PROBLEM: AlertTriangle,
   TESTS_PASSED: FlaskConical,
   TESTS_FAILED: ShieldAlert,
@@ -20,6 +21,7 @@ const ICON = {
 const HEADLINE = {
   FINISHED: 'Finished',
   QUESTIONS: 'Needs your answers',
+  PLAN_READY: 'Plan ready to approve',
   PROBLEM: 'Stopped',
   TESTS_PASSED: 'Regression tests passed',
   TESTS_FAILED: 'Regression tests failed',
