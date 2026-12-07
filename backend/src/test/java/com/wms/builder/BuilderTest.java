@@ -217,17 +217,20 @@ class BuilderTest {
         assertThat(git(SOURCE, "log", "-1", "--format=%s", "builder")).startsWith("Accept CR-");
         assertThat(git(SOURCE, "show", "main:docs/accept.txt")).as("the base").isEqualTo("Hello\n");
 
+        // Once accepted, it is done: nothing more is said, tested, accepted or closed, and what it says stays to be read.
+        String accepted = "This change request is accepted, so it can't be changed any more. Start a new change request for anything else.";
         mvc.perform(post("/api/builder/changes/" + id + "/accept")).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.detail").value("This is already accepted, and nothing has changed in it since"));
-
-        // More work makes it not accepted as it is now, until it is accepted again.
-        llm.uses(null, ScriptedLlm.call("e2", "edit_file", Map.of("path", "docs/accept.txt", "old_text", "Good morning", "new_text", "Good day")));
-        llm.uses("Changed it again.", ScriptedLlm.call("e3", "report_change", SUMMARY));
+                .andExpect(jsonPath("$.detail").value(accepted));
         mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"text\":\"Say good day instead\"}")).andExpect(status().isAccepted());
-        assertThat(settled(id).at("/accepted/upToDate").asBoolean()).isFalse();
-        mvc.perform(post("/api/builder/changes/" + id + "/accept")).andExpect(jsonPath("$.accepted.upToDate").value(true));
-        assertThat(git(SOURCE, "show", "builder:docs/accept.txt")).isEqualTo("Good day\n");
+                .content("{\"text\":\"Say good day instead\"}")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(accepted));
+        mvc.perform(post("/api/builder/changes/" + id + "/regression")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(accepted));
+        mvc.perform(post("/api/builder/changes/" + id + "/discard").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/builder/changes/" + id)).andExpect(jsonPath("$.change.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.entries").isNotEmpty());
+        assertThat(git(SOURCE, "show", "builder:docs/accept.txt")).isEqualTo("Good morning\n");
     }
 
     @Test

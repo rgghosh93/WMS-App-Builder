@@ -96,7 +96,7 @@ public class RegressionTests {
     public void start(UUID id, String by) {
         service.requireEnabled();
         ChangeRequest change = service.change(id);
-        BuilderService.requireOpen(change);
+        BuilderService.requireChangeable(change);
         if (change.isWorking()) {
             throw ApiException.conflict("The agent is working on this. Run the tests once it has finished.", Map.of());
         }
