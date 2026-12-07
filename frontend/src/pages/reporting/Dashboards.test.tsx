@@ -130,6 +130,48 @@ describe('Dashboards', () => {
     expect(asked.at(-1)).toBe('/api/dashboards/replenishment');
   });
 
+  it('shows on-time shipping as a percentage, with no bar on days nothing was due', async () => {
+    const percentDays = days.map((d, i) => ({
+      ...d,
+      value: i === 5 ? null : i === 13 ? 90 : 100,
+      note: i === 5 ? 'No orders with a ship date shipped' : i === 13 ? '18 of 20 orders on time' : '4 of 4 orders on time',
+    }));
+    const OUTBOUND: Dashboard = {
+      ...INBOUND,
+      id: 'outbound',
+      title: 'outbound',
+      figures: [
+        { key: 'on-time-today', label: 'On time today', value: 67, unit: '%', hint: '4 of 6 orders on time', tone: 'NEUTRAL', link: '/outbound/orders' },
+        { key: 'on-time-week', label: 'On time, last 7 days', value: 94, unit: '%', hint: '47 of 50 orders on time', tone: 'NEUTRAL', link: '/outbound/orders' },
+        { key: 'none', label: 'Nothing due', value: null, unit: '%', hint: 'No orders were due to ship', tone: 'NEUTRAL', link: null },
+      ],
+      charts: [{ key: 'on-time', title: 'On-time shipping, last 14 days', kind: 'PERCENT_DAYS', unit: '%', points: percentDays }],
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(OUTBOUND), { status: 200 })));
+    const user = userEvent.setup();
+    show('/reporting/dashboards/outbound');
+
+    const figures = await screen.findByRole('region', { name: 'outbound figures' });
+    expect(within(figures).getByRole('link', { name: /On time today/ })).toHaveTextContent('On time today67%4 of 6 orders on time');
+    const onTime = within(figures).getByRole('link', { name: /On time, last 7 days/ });
+    expect(onTime).toHaveTextContent('On time, last 7 days94%47 of 50 orders on time');
+    expect(onTime).toHaveAttribute('href', '/outbound/orders');
+    expect(within(figures).getByText('Nothing due').parentElement).toHaveTextContent('Nothing due—No orders were due');
+
+    const card = screen.getByRole('region', { name: 'On-time shipping, last 14 days' });
+    expect(within(card).getByText('100%')).toBeInTheDocument();
+    await user.hover(within(card).getByLabelText(/90%, 18 of 20 orders on time/));
+    expect(within(card).getByRole('status')).toHaveTextContent('90%18 of 20 orders on time');
+    expect(within(card).getByLabelText(/No orders with a ship date shipped/)).toBeInTheDocument();
+    expect(card.querySelectorAll('.viz-bar')).toHaveLength(13);
+
+    await user.click(within(card).getByRole('button', { name: 'Show table' }));
+    const table = within(card).getByRole('table');
+    expect(table).toHaveTextContent('Percent');
+    expect(table).toHaveTextContent('90%18 of 20 orders on time');
+    expect(table).toHaveTextContent('—No orders with a ship date shipped');
+  });
+
   it('chooses round numbers for the axis', () => {
     expect(ticks(340)).toEqual([0, 200, 400]);
     expect(ticks(7)).toEqual([0, 5, 10]);

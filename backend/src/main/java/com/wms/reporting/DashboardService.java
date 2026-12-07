@@ -184,6 +184,16 @@ public class DashboardService {
                     "/outbound/orders/" + rs.getObject("id"));
         });
 
+        OnTime onTime = onTime(s);
+        long shippedToday_ = onTime.shipped()[DAYS - 1];
+        long onTimeToday = onTime.onTime()[DAYS - 1];
+        long week = 0;
+        long weekOnTime = 0;
+        for (int i = DAYS - WEEK; i < DAYS; i++) {
+            week += onTime.shipped()[i];
+            weekOnTime += onTime.onTime()[i];
+        }
+
         return new Dashboard("outbound", "Outbound", s.now(), List.of(
                 new Figure("open", "Open orders", openOrders, "orders", "Not shipped or cancelled", Tone.NEUTRAL, "/outbound/orders"),
                 new Figure("late", "Late orders", late, "orders", "Past their ship date", late > 0 ? Tone.WARNING : Tone.GOOD, "/outbound/orders"),
@@ -192,13 +202,92 @@ public class DashboardService {
                 new Figure("to-pick", "Picks to do", toPick, "pick tasks", "Open or being picked", Tone.NEUTRAL, "/picking/tasks"),
                 new Figure("to-pack", "Packs to do", toPack, "pack tasks", "Open or being packed", Tone.NEUTRAL, "/pack-ship/packing-tasks"),
                 new Figure("shipped-today", "Shipped today", shippedToday, "shipments", "Shipments sent since midnight", Tone.NEUTRAL,
-                        "/pack-ship/shipments")),
+                        "/pack-ship/shipments"),
+                new Figure("on-time-today", "On time today", percent(onTimeToday, shippedToday_), "%",
+                        shippedToday_ == 0 ? "No orders with a ship date have shipped today" : ofOrders(onTimeToday, shippedToday_),
+                        Tone.NEUTRAL, "/outbound/orders"),
+                new Figure("on-time-week", "On time, last " + WEEK + " days", percent(weekOnTime, week), "%",
+                        week == 0 ? "No orders with a ship date shipped" : ofOrders(weekOnTime, week), Tone.NEUTRAL, "/outbound/orders")),
                 List.of(new Chart("stages", "Open orders by stage", Kind.BARS, "orders", stages),
                         days("shipped", "Shipments sent", "shipments", s, """
                                 SELECT shipped_at AS at, 1 AS amount FROM shipments
-                                WHERE facility_id = :f AND status = 'SHIPPED' AND shipped_at >= :from""")),
+                                WHERE facility_id = :f AND status = 'SHIPPED' AND shipped_at >= :from"""),
+                        onTimeChart(onTime, s)),
                 List.of(new Attention("late-orders", "Late orders", "No orders are late.", lateOrders),
                         new Attention("short-orders", "Short of stock", "Every open order has its stock.", short_)));
+    }
+
+    /** How many days the 7-day on-time figure covers, today included. */
+    static final int WEEK = 7;
+
+    /**
+     * Orders by the day they finished shipping, for the last {@link #DAYS} days, today last.
+     *
+     * @param shipped orders whose last shipment left that day, that have a requested ship date
+     * @param onTime of those, the ones that left on or before their requested ship date
+     */
+    private record OnTime(LocalDate first, long[] shipped, long[] onTime) {
+    }
+
+    /**
+     * An order is on time when everything on it shipped on or before its requested ship date. It counts towards the
+     * day its last shipment left, once it has shipped everything; until then it doesn't count. Orders with no
+     * requested ship date, and orders closed short without anything going out, don't count.
+     */
+    private OnTime onTime(Scope s) {
+        LocalDate first = s.today().minusDays(DAYS - 1L);
+        OnTime o = new OnTime(first, new long[DAYS], new long[DAYS]);
+        db.query("""
+                SELECT o.requested_ship_date,
+                       (SELECT MAX(sh.shipped_at) FROM shipments sh WHERE sh.order_id = o.id AND sh.status = 'SHIPPED') AS last_shipped
+                FROM outbound_orders o
+                WHERE o.facility_id = :f AND o.status = 'SHIPPED' AND o.requested_ship_date IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM shipments sh WHERE sh.order_id = o.id AND sh.status = 'SHIPPED' AND sh.shipped_at >= :from)""",
+                params(s).addValue("from", start(first)), rs -> {
+                    LocalDate due = rs.getObject("requested_ship_date", LocalDate.class);
+                    LocalDate left = LocalDate.ofInstant(rs.getObject("last_shipped", OffsetDateTime.class).toInstant(), zone);
+                    int index = (int) ChronoUnit.DAYS.between(first, left);
+                    if (index < 0 || index >= DAYS) {
+                        return;
+                    }
+                    o.shipped()[index]++;
+                    if (!left.isAfter(due)) {
+                        o.onTime()[index]++;
+                    }
+                });
+        return o;
+    }
+
+    /** The on-time percentage for each of the last {@link #DAYS} days, today last; no bar on days nothing shipped. */
+    private Chart onTimeChart(OnTime o, Scope s) {
+        List<Point> points = new ArrayList<>();
+        for (int i = 0; i < DAYS; i++) {
+            LocalDate day = o.first().plusDays(i);
+            long shipped = o.shipped()[i];
+            points.add(new Point(day.equals(s.today()) ? "Today" : day(day), day, percent(o.onTime()[i], shipped),
+                    shipped == 0 ? "No orders with a ship date shipped" : ofOrders(o.onTime()[i], shipped)));
+        }
+        return new Chart("on-time", "On-time shipping, last " + DAYS + " days", Kind.PERCENT_DAYS, "%", points);
+    }
+
+    /** Like "4 of 6 orders on time". */
+    private static String ofOrders(long onTime, long of) {
+        return onTime + " of " + of + (of == 1 ? " order" : " orders") + " on time";
+    }
+
+    /** A whole percentage, never 100 unless every one was, nor 0 unless none were; null out of nothing. */
+    static Long percent(long part, long whole) {
+        if (whole == 0) {
+            return null;
+        }
+        long p = Math.round(part * 100.0 / whole);
+        if (part < whole) {
+            p = Math.min(p, 99);
+        }
+        if (part > 0) {
+            p = Math.max(p, 1);
+        }
+        return p;
     }
 
     private static String stageOf(String status) {

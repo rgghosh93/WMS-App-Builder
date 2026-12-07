@@ -6,7 +6,8 @@ export type Tone = 'NEUTRAL' | 'GOOD' | 'WARNING' | 'CRITICAL';
 export interface Figure {
   key: string;
   label: string;
-  value: number;
+  /** Null when there is nothing to work it out from, like a percentage of no orders. */
+  value: number | null;
   unit: string;
   hint: string;
   tone: Tone;
@@ -18,14 +19,20 @@ export interface Point {
   label: string;
   /** For a chart of days: which day, as yyyy-mm-dd. */
   day: string | null;
-  value: number;
+  /** Null for no bar at all, like a percentage on a day with nothing to count. */
+  value: number | null;
+  /** What is behind the value, like "18 of 20 orders on time". */
+  note?: string | null;
 }
 
 export interface Chart {
   key: string;
   title: string;
-  /** DAYS: a value for each of the last days, today last. BARS: a value per kind of thing, in the order given. */
-  kind: 'DAYS' | 'BARS';
+  /**
+   * DAYS: a value for each of the last days, today last. BARS: a value per kind of thing, in the order given.
+   * PERCENT_DAYS: a percentage (out of 100) for each of the last days, none on days with nothing to count.
+   */
+  kind: 'DAYS' | 'BARS' | 'PERCENT_DAYS';
   unit: string;
   points: Point[];
 }

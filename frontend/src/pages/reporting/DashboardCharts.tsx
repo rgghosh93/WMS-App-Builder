@@ -7,6 +7,15 @@ export function formatNumber(value: number): string {
   return NUMBER.format(value);
 }
 
+/** A value with its unit, like "340 units" or "94%"; a dash when there is none. */
+export function formatValue(value: number | null, unit: string): string {
+  if (value === null) return '—';
+  return unit === '%' ? `${formatNumber(value)}%` : `${formatNumber(value)} ${unit}`;
+}
+
+/** The axis of a percentage chart: always the whole way from 0 to 100. */
+const PERCENT_TICKS = [0, 25, 50, 75, 100];
+
 /** Round tick values for an axis up to {@code max}: 0 and two or three steps of 1, 2 or 5 times a power of ten. */
 export function ticks(max: number): number[] {
   if (max <= 0) return [0, 1];
@@ -24,9 +33,8 @@ function Tip({ point, unit, x, y }: { point: Point; unit: string; x: number; y: 
   return (
     <div className="viz-tip" role="status" style={{ left: `${x}%`, top: `${y}%` }}>
       <span className="viz-tip__label">{point.day ? longDay(point.day) : point.label}</span>
-      <span className="viz-tip__value">
-        {formatNumber(point.value)} {unit}
-      </span>
+      <span className="viz-tip__value">{point.value === null && point.note ? point.note : formatValue(point.value, unit)}</span>
+      {point.value !== null && point.note && <span className="viz-tip__label">{point.note}</span>}
     </div>
   );
 }
@@ -37,22 +45,25 @@ function longDay(day: string): string {
 
 /** The chart's values as a table, for screen readers and for reading exact figures. */
 function ChartTable({ chart }: { chart: Chart }) {
+  const notes = chart.points.some((p) => p.note);
   return (
     <table className="table table--compact viz-table">
       <caption className="visually-hidden">{chart.title}</caption>
       <thead>
         <tr>
-          <th scope="col">{chart.kind === 'DAYS' ? 'Day' : 'What'}</th>
+          <th scope="col">{chart.kind === 'BARS' ? 'What' : 'Day'}</th>
           <th scope="col" className="num">
-            {chart.unit.charAt(0).toUpperCase() + chart.unit.slice(1)}
+            {chart.unit === '%' ? 'Percent' : chart.unit.charAt(0).toUpperCase() + chart.unit.slice(1)}
           </th>
+          {notes && <th scope="col">Detail</th>}
         </tr>
       </thead>
       <tbody>
         {chart.points.map((p) => (
           <tr key={p.day ?? p.label}>
             <th scope="row">{p.day ? longDay(p.day) : p.label}</th>
-            <td className="num">{formatNumber(p.value)}</td>
+            <td className="num">{chart.unit === '%' ? formatValue(p.value, '%') : p.value === null ? '—' : formatNumber(p.value)}</td>
+            {notes && <td className="muted">{p.note ?? ''}</td>}
           </tr>
         ))}
       </tbody>
@@ -63,7 +74,8 @@ function ChartTable({ chart }: { chart: Chart }) {
 /** A chart in its card: title, the chart or its table, and the switch between them. */
 export function ChartCard({ chart }: { chart: Chart }) {
   const [asTable, setAsTable] = useState(false);
-  const total = chart.points.reduce((sum, p) => sum + p.value, 0);
+  const empty =
+    chart.kind === 'PERCENT_DAYS' ? chart.points.every((p) => p.value === null) : chart.points.reduce((sum, p) => sum + (p.value ?? 0), 0) === 0;
   return (
     <section className="dash-card viz" aria-label={chart.title}>
       <header className="dash-card__head">
@@ -74,9 +86,9 @@ export function ChartCard({ chart }: { chart: Chart }) {
       </header>
       {asTable ? (
         <ChartTable chart={chart} />
-      ) : total === 0 ? (
+      ) : empty ? (
         <p className="muted viz-empty">Nothing in this period.</p>
-      ) : chart.kind === 'DAYS' ? (
+      ) : chart.kind !== 'BARS' ? (
         <DayColumns chart={chart} />
       ) : (
         <RankedBars chart={chart} />
@@ -93,8 +105,10 @@ const PAD = { top: 12, right: 8, bottom: 26, left: 40 };
 function DayColumns({ chart }: { chart: Chart }) {
   const [hover, setHover] = useState<number | null>(null);
   const titleId = useId();
-  const max = Math.max(...chart.points.map((p) => p.value));
-  const axis = ticks(max);
+  const percent = chart.kind === 'PERCENT_DAYS';
+  const max = Math.max(...chart.points.map((p) => p.value ?? 0));
+  const axis = percent ? PERCENT_TICKS : ticks(max);
+  const show = (v: number | null) => (percent ? formatValue(v, '%') : v === null ? '—' : formatNumber(v));
   const top = axis[axis.length - 1];
   const plotW = WIDTH - PAD.left - PAD.right;
   const plotH = HEIGHT - PAD.top - PAD.bottom;
@@ -107,19 +121,19 @@ function DayColumns({ chart }: { chart: Chart }) {
     <div className="viz-plot" onMouseLeave={() => setHover(null)}>
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-labelledby={titleId} className="viz-svg">
         <title id={titleId}>
-          {chart.title}: {chart.points.map((p) => `${p.label} ${p.value}`).join(', ')}
+          {chart.title}: {chart.points.map((p) => `${p.label} ${percent ? show(p.value) : p.value}`).join(', ')}
         </title>
         {axis.map((t) => (
           <g key={t}>
             <line x1={PAD.left} x2={WIDTH - PAD.right} y1={y(t)} y2={y(t)} className={t === 0 ? 'viz-baseline' : 'viz-grid'} />
             <text x={PAD.left - 6} y={y(t)} dy="0.32em" textAnchor="end" className="viz-axis">
-              {formatNumber(t)}
+              {show(t)}
             </text>
           </g>
         ))}
         {chart.points.map((p, i) => {
           const cx = PAD.left + slot * i + slot / 2;
-          const h = Math.max(0, y(0) - y(p.value));
+          const h = p.value === null ? 0 : Math.max(0, y(0) - y(p.value));
           const r = Math.min(4, h, barW / 2);
           const x0 = cx - barW / 2;
           const yTop = y(0) - h;
@@ -143,7 +157,9 @@ function DayColumns({ chart }: { chart: Chart }) {
                 height={plotH}
                 className="viz-hit"
                 tabIndex={0}
-                aria-label={`${p.day ? longDay(p.day) : p.label}: ${formatNumber(p.value)} ${chart.unit}`}
+                aria-label={`${p.day ? longDay(p.day) : p.label}: ${
+                  p.value === null && p.note ? p.note : formatValue(p.value, chart.unit)
+                }${p.value !== null && p.note ? `, ${p.note}` : ''}`}
                 onMouseEnter={() => setHover(i)}
                 onFocus={() => setHover(i)}
                 onBlur={() => setHover(null)}
@@ -157,7 +173,7 @@ function DayColumns({ chart }: { chart: Chart }) {
           point={point}
           unit={chart.unit}
           x={((PAD.left + slot * hover + slot / 2) / WIDTH) * 100}
-          y={(y(point.value) / HEIGHT) * 100}
+          y={(y(point.value ?? 0) / HEIGHT) * 100}
         />
       )}
     </div>
@@ -167,7 +183,7 @@ function DayColumns({ chart }: { chart: Chart }) {
 /** A bar per kind of thing, in the order given (stages keep their order), one hue, with its figure at the end. */
 function RankedBars({ chart }: { chart: Chart }) {
   const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(...chart.points.map((p) => p.value), 1);
+  const max = Math.max(...chart.points.map((p) => p.value ?? 0), 1);
   return (
     <ul className="viz-bars" aria-label={chart.title}>
       {chart.points.map((p, i) => (
@@ -179,9 +195,9 @@ function RankedBars({ chart }: { chart: Chart }) {
         >
           <span className="viz-bars__label">{p.label}</span>
           <span className="viz-bars__track" aria-hidden="true">
-            {p.value > 0 && <span className="viz-bars__bar" style={{ width: `${Math.max(1, (p.value / max) * 100)}%` }} />}
+            {(p.value ?? 0) > 0 && <span className="viz-bars__bar" style={{ width: `${Math.max(1, ((p.value ?? 0) / max) * 100)}%` }} />}
           </span>
-          <span className="viz-bars__value">{formatNumber(p.value)}</span>
+          <span className="viz-bars__value">{p.value === null ? '—' : formatNumber(p.value)}</span>
         </li>
       ))}
     </ul>

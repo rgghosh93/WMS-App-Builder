@@ -7,6 +7,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -32,7 +33,8 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.datasource.url=jdbc:h2:mem:wms-slice;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1",
         "wms.demo-data.enabled=true",
-        "wms.demo-data.user-pin=9753"})
+        "wms.demo-data.user-pin=9753",
+        "wms.setup.on-this-computer=true"})
 class OutboundSliceTest {
 
     private static final String STATION = "DC1-PACK-01";
@@ -234,6 +236,85 @@ class OutboundSliceTest {
         prepare(second, null, "DFREIGHT");
         ship("DFREIGHT", List.of(second));
         assertThat(status(id)).isEqualTo("SHIPPED");
+    }
+
+    @Test
+    void ordersShippedTodayShowOnTimeShippingOnTheDashboard() throws Exception {
+        JsonNode before = onTimeToday();
+        JsonNode weekBefore = figure("on-time-week");
+        LocalDate today = LocalDate.now();
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            LocalDate due = i < 2 ? today.minusDays(1) : i < 4 ? today : i < 6 ? today.plusDays(1) : null;
+            Map<String, Object> order = new HashMap<>(order("KPI-" + (i + 1), 1, line("SKU-10004", 2)));
+            order.put("customerName", "KPI Test");
+            if (due != null) {
+                order.put("requestedShipDate", due.toString());
+            }
+            JsonNode created = post("/api/orders", order);
+            assertThat(created.get("status").asString()).isEqualTo("ALLOCATED");
+            ids.add(created.get("id").asString());
+        }
+
+        // Picked and packed on the handheld, one tote at a time, until all seven are packed.
+        int guard = 0;
+        while (ids.stream().anyMatch(id -> !statusOf(id).equals("PACKED")) && guard++ < 10) {
+            pickInto("TOTE00004");
+            packAll("TOTE00004");
+        }
+        List<JsonNode> shipments = new ArrayList<>();
+        for (String id : ids) {
+            assertThat(status(id)).isEqualTo("PACKED");
+            JsonNode shipment = get("/api/orders/" + id).get("shipments").get(0);
+            prepare(shipment, id, "DFREIGHT");
+            shipments.add(shipment);
+        }
+        ship("DFREIGHT", shipments);
+
+        JsonNode after = onTimeToday();
+        long[] was = counts(before.get("hint").asString());
+        long[] now = counts(after.get("hint").asString());
+        assertThat(now[0] - was[0]).as("on time").isEqualTo(4);
+        assertThat(now[1] - was[1]).as("counted: the one with no date isn't").isEqualTo(6);
+        if (was[1] == 0) {
+            assertThat(after.get("hint").asString()).isEqualTo("4 of 6 orders on time");
+            assertThat(after.get("value").asLong()).isEqualTo(67);
+        }
+
+        // The last 7 days include today, so they fill in too.
+        JsonNode weekAfter = figure("on-time-week");
+        long[] weekWas = counts(weekBefore.get("hint").asString());
+        long[] weekNow = counts(weekAfter.get("hint").asString());
+        assertThat(weekNow[0] - weekWas[0]).as("on time this week").isEqualTo(4);
+        assertThat(weekNow[1] - weekWas[1]).as("counted this week").isEqualTo(6);
+        assertThat(weekAfter.get("value").isNull()).isFalse();
+    }
+
+    private JsonNode onTimeToday() throws Exception {
+        return figure("on-time-today");
+    }
+
+    private JsonNode figure(String key) throws Exception {
+        for (JsonNode f : get("/api/dashboards/outbound").get("figures")) {
+            if (f.get("key").asString().equals(key)) {
+                return f;
+            }
+        }
+        throw new AssertionError("no " + key + " figure");
+    }
+
+    /** {on time, counted} from "4 of 6 orders on time"; nothing from "No orders ...". */
+    private static long[] counts(String text) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+) of (\\d+)").matcher(text);
+        return m.find() ? new long[] {Long.parseLong(m.group(1)), Long.parseLong(m.group(2))} : new long[] {0, 0};
+    }
+
+    private String statusOf(String orderId) {
+        try {
+            return status(orderId);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

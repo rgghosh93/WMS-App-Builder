@@ -139,8 +139,8 @@ function FigureTile({ figure }: { figure: Figure }) {
     <>
       <span className="dash-figure__label">{figure.label}</span>
       <span className="dash-figure__value">
-        {formatNumber(figure.value)}
-        <span className="dash-figure__unit"> {figure.unit}</span>
+        {figure.value === null ? '—' : formatNumber(figure.value)}
+        {figure.value !== null && <span className="dash-figure__unit">{figure.unit === '%' ? '%' : ` ${figure.unit}`}</span>}
       </span>
       <span className="dash-figure__hint muted">{figure.hint}</span>
       {tone && (
