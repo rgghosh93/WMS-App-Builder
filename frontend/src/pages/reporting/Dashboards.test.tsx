@@ -142,8 +142,8 @@ describe('Dashboards', () => {
       id: 'outbound',
       title: 'outbound',
       figures: [
-        { key: 'due-today', label: 'Due today', value: 12, unit: 'of 30 orders shipped', hint: 'Orders due today that have shipped so far', tone: 'NEUTRAL', link: '/outbound/orders' },
-        { key: 'on-time-week', label: 'On time, last 7 days', value: 94, unit: '%', hint: '47 of 50 orders on time', tone: 'NEUTRAL', link: null },
+        { key: 'due-today', label: 'Due today', value: 12, unit: 'of 30 orders', hint: 'Orders due today that have shipped so far', tone: 'NEUTRAL', link: '/outbound/orders' },
+        { key: 'on-time-week', label: 'On time, last 7 days', value: 94, unit: '%', hint: '47 of 50 orders on time', tone: 'NEUTRAL', link: '/outbound/orders' },
         { key: 'none', label: 'Nothing due', value: null, unit: '%', hint: 'No orders were due to ship', tone: 'NEUTRAL', link: null },
       ],
       charts: [{ key: 'on-time', title: 'On-time shipping, last 14 days', kind: 'PERCENT_DAYS', unit: '%', points: percentDays }],
@@ -153,8 +153,10 @@ describe('Dashboards', () => {
     show('/reporting/dashboards/outbound');
 
     const figures = await screen.findByRole('region', { name: 'outbound figures' });
-    expect(within(figures).getByRole('link', { name: /Due today/ })).toHaveTextContent('Due today12 of 30 orders shippedOrders due today');
-    expect(within(figures).getByText('On time, last 7 days').parentElement).toHaveTextContent('On time, last 7 days94%47 of 50 orders on time');
+    expect(within(figures).getByRole('link', { name: /Due today/ })).toHaveTextContent('Due today12 of 30 ordersOrders due today that have shipped so far');
+    const onTime = within(figures).getByRole('link', { name: /On time, last 7 days/ });
+    expect(onTime).toHaveTextContent('On time, last 7 days94%47 of 50 orders on time');
+    expect(onTime).toHaveAttribute('href', '/outbound/orders');
     expect(within(figures).getByText('Nothing due').parentElement).toHaveTextContent('Nothing due—No orders were due');
 
     const card = screen.getByRole('region', { name: 'On-time shipping, last 14 days' });

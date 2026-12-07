@@ -203,12 +203,13 @@ public class DashboardService {
                 new Figure("to-pack", "Packs to do", toPack, "pack tasks", "Open or being packed", Tone.NEUTRAL, "/pack-ship/packing-tasks"),
                 new Figure("shipped-today", "Shipped today", shippedToday, "shipments", "Shipments sent since midnight", Tone.NEUTRAL,
                         "/pack-ship/shipments"),
-                new Figure("due-today", "Due today", dueToday == 0 ? null : shippedDueToday, "of " + dueToday + " orders shipped",
+                new Figure("due-today", "Due today", dueToday == 0 ? null : shippedDueToday,
+                        "of " + dueToday + (dueToday == 1 ? " order" : " orders"),
                         dueToday == 0 ? "No orders are due to ship today" : "Orders due today that have shipped so far", Tone.NEUTRAL,
                         "/outbound/orders"),
                 new Figure("on-time-week", "On time, last " + WEEK + " days", percent(weekOnTime, week), "%",
                         week == 0 ? "No orders were due to ship" : weekOnTime + " of " + week + (week == 1 ? " order" : " orders") + " on time",
-                        Tone.NEUTRAL, null)),
+                        Tone.NEUTRAL, "/outbound/orders")),
                 List.of(new Chart("stages", "Open orders by stage", Kind.BARS, "orders", stages),
                         days("shipped", "Shipments sent", "shipments", s, """
                                 SELECT shipped_at AS at, 1 AS amount FROM shipments

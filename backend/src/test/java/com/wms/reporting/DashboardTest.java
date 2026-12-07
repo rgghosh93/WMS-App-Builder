@@ -136,12 +136,13 @@ class DashboardTest {
         assertThat(weekAfter[1] - weekBefore[1]).isEqualTo(4);
         assertThat(figure(after, "on-time-week")).isEqualTo(DashboardService.percent(weekAfter[0], weekAfter[1]));
         assertThat(figureNode(after, "on-time-week").get("unit").asString()).isEqualTo("%");
+        assertThat(figureNode(after, "on-time-week").get("link").asString()).isEqualTo("/outbound/orders");
 
         JsonNode dueToday = figureNode(after, "due-today");
         long shippedBefore = figureNode(before, "due-today").get("value").isNull() ? 0 : figure(before, "due-today");
         long dueBefore = Long.parseLong(figureNode(before, "due-today").get("unit").asString().replaceAll("\\D", ""));
         assertThat(dueToday.get("value").asLong()).isEqualTo(shippedBefore + 1);
-        assertThat(dueToday.get("unit").asString()).isEqualTo("of " + (dueBefore + 2) + " orders shipped");
+        assertThat(dueToday.get("unit").asString()).isEqualTo("of " + (dueBefore + 2) + " orders");
     }
 
     @Test
