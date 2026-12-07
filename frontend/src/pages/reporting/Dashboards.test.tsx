@@ -133,16 +133,15 @@ describe('Dashboards', () => {
   it('shows on-time shipping as a percentage, with no bar on days nothing was due', async () => {
     const percentDays = days.map((d, i) => ({
       ...d,
-      label: i === 13 ? 'Yesterday' : d.label,
       value: i === 5 ? null : i === 13 ? 90 : 100,
-      note: i === 5 ? 'No orders due' : i === 13 ? '18 of 20 orders on time' : '4 of 4 orders on time',
+      note: i === 5 ? 'No orders with a ship date shipped' : i === 13 ? '18 of 20 orders on time' : '4 of 4 orders on time',
     }));
     const OUTBOUND: Dashboard = {
       ...INBOUND,
       id: 'outbound',
       title: 'outbound',
       figures: [
-        { key: 'due-today', label: 'Due today', value: 12, unit: 'of 30 orders', hint: 'Orders due today that have shipped so far', tone: 'NEUTRAL', link: '/outbound/orders' },
+        { key: 'on-time-today', label: 'On time today', value: 67, unit: '%', hint: '4 of 6 orders on time', tone: 'NEUTRAL', link: '/outbound/orders' },
         { key: 'on-time-week', label: 'On time, last 7 days', value: 94, unit: '%', hint: '47 of 50 orders on time', tone: 'NEUTRAL', link: '/outbound/orders' },
         { key: 'none', label: 'Nothing due', value: null, unit: '%', hint: 'No orders were due to ship', tone: 'NEUTRAL', link: null },
       ],
@@ -153,7 +152,7 @@ describe('Dashboards', () => {
     show('/reporting/dashboards/outbound');
 
     const figures = await screen.findByRole('region', { name: 'outbound figures' });
-    expect(within(figures).getByRole('link', { name: /Due today/ })).toHaveTextContent('Due today12 of 30 ordersOrders due today that have shipped so far');
+    expect(within(figures).getByRole('link', { name: /On time today/ })).toHaveTextContent('On time today67%4 of 6 orders on time');
     const onTime = within(figures).getByRole('link', { name: /On time, last 7 days/ });
     expect(onTime).toHaveTextContent('On time, last 7 days94%47 of 50 orders on time');
     expect(onTime).toHaveAttribute('href', '/outbound/orders');
@@ -163,14 +162,14 @@ describe('Dashboards', () => {
     expect(within(card).getByText('100%')).toBeInTheDocument();
     await user.hover(within(card).getByLabelText(/90%, 18 of 20 orders on time/));
     expect(within(card).getByRole('status')).toHaveTextContent('90%18 of 20 orders on time');
-    expect(within(card).getByLabelText(/No orders due/)).toBeInTheDocument();
+    expect(within(card).getByLabelText(/No orders with a ship date shipped/)).toBeInTheDocument();
     expect(card.querySelectorAll('.viz-bar')).toHaveLength(13);
 
     await user.click(within(card).getByRole('button', { name: 'Show table' }));
     const table = within(card).getByRole('table');
     expect(table).toHaveTextContent('Percent');
     expect(table).toHaveTextContent('90%18 of 20 orders on time');
-    expect(table).toHaveTextContent('—No orders due');
+    expect(table).toHaveTextContent('—No orders with a ship date shipped');
   });
 
   it('chooses round numbers for the axis', () => {

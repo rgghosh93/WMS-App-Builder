@@ -185,12 +185,12 @@ public class DashboardService {
         });
 
         OnTime onTime = onTime(s);
-        long dueToday = onTime.due()[DAYS];
-        long shippedDueToday = onTime.done()[DAYS];
+        long shippedToday_ = onTime.shipped()[DAYS - 1];
+        long onTimeToday = onTime.onTime()[DAYS - 1];
         long week = 0;
         long weekOnTime = 0;
-        for (int i = DAYS - WEEK; i < DAYS; i++) {
-            week += onTime.due()[i];
+        for (int i = DAYS - 1 - WEEK; i < DAYS - 1; i++) {
+            week += onTime.shipped()[i];
             weekOnTime += onTime.onTime()[i];
         }
 
@@ -203,13 +203,11 @@ public class DashboardService {
                 new Figure("to-pack", "Packs to do", toPack, "pack tasks", "Open or being packed", Tone.NEUTRAL, "/pack-ship/packing-tasks"),
                 new Figure("shipped-today", "Shipped today", shippedToday, "shipments", "Shipments sent since midnight", Tone.NEUTRAL,
                         "/pack-ship/shipments"),
-                new Figure("due-today", "Due today", dueToday == 0 ? null : shippedDueToday,
-                        "of " + dueToday + (dueToday == 1 ? " order" : " orders"),
-                        dueToday == 0 ? "No orders are due to ship today" : "Orders due today that have shipped so far", Tone.NEUTRAL,
-                        "/outbound/orders"),
+                new Figure("on-time-today", "On time today", percent(onTimeToday, shippedToday_), "%",
+                        shippedToday_ == 0 ? "No orders with a ship date have shipped today" : ofOrders(onTimeToday, shippedToday_),
+                        Tone.NEUTRAL, "/outbound/orders"),
                 new Figure("on-time-week", "On time, last " + WEEK + " days", percent(weekOnTime, week), "%",
-                        week == 0 ? "No orders were due to ship" : weekOnTime + " of " + week + (week == 1 ? " order" : " orders") + " on time",
-                        Tone.NEUTRAL, "/outbound/orders")),
+                        week == 0 ? "No orders with a ship date shipped" : ofOrders(weekOnTime, week), Tone.NEUTRAL, "/outbound/orders")),
                 List.of(new Chart("stages", "Open orders by stage", Kind.BARS, "orders", stages),
                         days("shipped", "Shipments sent", "shipments", s, """
                                 SELECT shipped_at AS at, 1 AS amount FROM shipments
@@ -219,61 +217,62 @@ public class DashboardService {
                         new Attention("short-orders", "Short of stock", "Every open order has its stock.", short_)));
     }
 
-    /** How many full days before today the on-time figure covers. */
+    /** How many full days before today the 7-day on-time figure covers. */
     static final int WEEK = 7;
 
     /**
-     * Orders by the day they were due to ship, for the {@link #DAYS} full days before today and today (the last).
+     * Orders by the day they finished shipping, for the last {@link #DAYS} days, today last.
      *
-     * @param due orders due that day, not counting cancelled ones or ones closed short without anything shipping
-     * @param done of those, the ones that have shipped everything
-     * @param onTime of those, the ones whose last shipment left on or before the day they were due
+     * @param shipped orders whose last shipment left that day, that have a requested ship date
+     * @param onTime of those, the ones that left on or before their requested ship date
      */
-    private record OnTime(LocalDate first, long[] due, long[] done, long[] onTime) {
+    private record OnTime(LocalDate first, long[] shipped, long[] onTime) {
     }
 
     /**
-     * An order is on time when everything on it shipped on or before its requested ship date; it counts towards the day
-     * it was due. Orders with no requested ship date don't count.
+     * An order is on time when everything on it shipped on or before its requested ship date. It counts towards the
+     * day its last shipment left, once it has shipped everything; until then it doesn't count. Orders with no
+     * requested ship date, and orders closed short without anything going out, don't count.
      */
     private OnTime onTime(Scope s) {
-        LocalDate first = s.today().minusDays(DAYS);
-        OnTime o = new OnTime(first, new long[DAYS + 1], new long[DAYS + 1], new long[DAYS + 1]);
+        LocalDate first = s.today().minusDays(DAYS - 1L);
+        OnTime o = new OnTime(first, new long[DAYS], new long[DAYS]);
         db.query("""
-                SELECT o.requested_ship_date, o.status,
+                SELECT o.requested_ship_date,
                        (SELECT MAX(sh.shipped_at) FROM shipments sh WHERE sh.order_id = o.id AND sh.status = 'SHIPPED') AS last_shipped
                 FROM outbound_orders o
-                WHERE o.facility_id = :f AND o.status <> 'CANCELLED'
-                  AND o.requested_ship_date >= :first AND o.requested_ship_date <= :today""",
-                params(s).addValue("first", first), rs -> {
+                WHERE o.facility_id = :f AND o.status = 'SHIPPED' AND o.requested_ship_date IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM shipments sh WHERE sh.order_id = o.id AND sh.status = 'SHIPPED' AND sh.shipped_at >= :from)""",
+                params(s).addValue("from", start(first)), rs -> {
                     LocalDate due = rs.getObject("requested_ship_date", LocalDate.class);
-                    OffsetDateTime last = rs.getObject("last_shipped", OffsetDateTime.class);
-                    boolean shipped = "SHIPPED".equals(rs.getString("status"));
-                    if (shipped && last == null) {
-                        return; // every line closed short: nothing went out, so it is neither on time nor late
+                    LocalDate left = LocalDate.ofInstant(rs.getObject("last_shipped", OffsetDateTime.class).toInstant(), zone);
+                    int index = (int) ChronoUnit.DAYS.between(first, left);
+                    if (index < 0 || index >= DAYS) {
+                        return;
                     }
-                    int index = (int) ChronoUnit.DAYS.between(first, due);
-                    o.due()[index]++;
-                    if (shipped) {
-                        o.done()[index]++;
-                        if (!LocalDate.ofInstant(last.toInstant(), zone).isAfter(due)) {
-                            o.onTime()[index]++;
-                        }
+                    o.shipped()[index]++;
+                    if (!left.isAfter(due)) {
+                        o.onTime()[index]++;
                     }
                 });
         return o;
     }
 
-    /** The on-time percentage for each of the {@link #DAYS} full days before today; no bar on days nothing was due. */
+    /** The on-time percentage for each of the last {@link #DAYS} days, today last; no bar on days nothing shipped. */
     private Chart onTimeChart(OnTime o, Scope s) {
         List<Point> points = new ArrayList<>();
         for (int i = 0; i < DAYS; i++) {
             LocalDate day = o.first().plusDays(i);
-            long due = o.due()[i];
-            points.add(new Point(day.equals(s.today().minusDays(1)) ? "Yesterday" : day(day), day, percent(o.onTime()[i], due),
-                    due == 0 ? "No orders due" : o.onTime()[i] + " of " + due + (due == 1 ? " order" : " orders") + " on time"));
+            long shipped = o.shipped()[i];
+            points.add(new Point(day.equals(s.today()) ? "Today" : day(day), day, percent(o.onTime()[i], shipped),
+                    shipped == 0 ? "No orders with a ship date shipped" : ofOrders(o.onTime()[i], shipped)));
         }
         return new Chart("on-time", "On-time shipping, last " + DAYS + " days", Kind.PERCENT_DAYS, "%", points);
+    }
+
+    /** Like "4 of 6 orders on time". */
+    private static String ofOrders(long onTime, long of) {
+        return onTime + " of " + of + (of == 1 ? " order" : " orders") + " on time";
     }
 
     /** A whole percentage, never 100 unless every one was, nor 0 unless none were; null out of nothing. */

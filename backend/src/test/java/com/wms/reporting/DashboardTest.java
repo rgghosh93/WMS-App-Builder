@@ -57,8 +57,8 @@ class DashboardTest {
                 }
                 if (chart.get("kind").asString().equals("PERCENT_DAYS")) {
                     assertThat(chart.get("points").size()).as(id).isEqualTo(14);
-                    assertThat(chart.at("/points/13/label").asString()).isEqualTo("Yesterday");
-                    assertThat(chart.at("/points/13/day").asString()).isEqualTo(LocalDate.now(ZoneOffset.UTC).minusDays(1).toString());
+                    assertThat(chart.at("/points/13/label").asString()).isEqualTo("Today");
+                    assertThat(chart.at("/points/13/day").asString()).isEqualTo(LocalDate.now(ZoneOffset.UTC).toString());
                 }
             }
         }
@@ -98,51 +98,60 @@ class DashboardTest {
     }
 
     @Test
-    void outboundShowsOnTimeShippingByTheDayOrdersWereDue() throws Exception {
+    void outboundShowsOnTimeShippingByTheDayOrdersShipped() throws Exception {
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        LocalDate due = today.minusDays(2);
+        LocalDate day = today.minusDays(2);
         JsonNode before = dashboard("outbound");
 
-        order("OT-ONTIME", due, "SHIPPED", due);                     // shipped on its day
-        order("OT-EARLY", due, "SHIPPED", today.minusDays(4));       // shipped before its day
-        order("OT-LATE", due, "SHIPPED", today.minusDays(1));        // shipped the day after
-        order("OT-OPEN", due, "PICKING", null);                      // still not shipped
-        order("OT-NODATE", null, "SHIPPED", today.minusDays(1));     // no ship date: doesn't count
-        order("OT-CANCELLED", due, "CANCELLED", null);               // cancelled: doesn't count
-        order("OT-CLOSED", due, "SHIPPED", null);                    // closed short, nothing went out: doesn't count
-        order("OT-OLD", today.minusDays(10), "SHIPPED", today.minusDays(10)); // in the chart, not the last 7 days
-        order("OT-TODAY-SHIPPED", today, "SHIPPED", today);
-        order("OT-TODAY-OPEN", today, "ALLOCATED", null);
+        // Shipped two days ago (chart point 11, and in the last 7 days).
+        order("OT-ONTIME", day, "SHIPPED", day);                          // shipped on its date
+        order("OT-EARLY", today.plusDays(3), "SHIPPED", day);             // shipped before its date
+        order("OT-LATE", day.minusDays(1), "SHIPPED", day);               // shipped the day after its date
+        order("OT-NODATE", null, "SHIPPED", day);                         // no ship date: doesn't count
+        // Not counted anywhere.
+        order("OT-OPEN", today.minusDays(5), "PICKING", null);            // past its date, not shipped yet
+        order("OT-CANCELLED", day, "CANCELLED", null);
+        order("OT-CLOSED", day, "SHIPPED", null);                         // closed short, nothing went out
+        // Shipped ten days ago: in the chart (point 4), not in the last 7 days.
+        order("OT-OLD", today.minusDays(10), "SHIPPED", today.minusDays(10));
+        // Shipped today: one on time, one a day late.
+        order("OT-TODAY", today, "SHIPPED", today);
+        order("OT-TODAY-LATE", today.minusDays(1), "SHIPPED", today);
 
         JsonNode after = dashboard("outbound");
         JsonNode chart = chart(after, "on-time");
         assertThat(chart.get("unit").asString()).isEqualTo("%");
 
-        long[] dayBefore = counts(chart(before, "on-time").at("/points/12/note").asString());
-        long[] dayAfter = counts(chart.at("/points/12/note").asString());
-        assertThat(chart.at("/points/12/day").asString()).isEqualTo(due.toString());
+        long[] dayBefore = counts(chart(before, "on-time").at("/points/11/note").asString());
+        long[] dayAfter = counts(chart.at("/points/11/note").asString());
+        assertThat(chart.at("/points/11/day").asString()).isEqualTo(day.toString());
         assertThat(dayAfter[0] - dayBefore[0]).as("on time").isEqualTo(2);
-        assertThat(dayAfter[1] - dayBefore[1]).as("due").isEqualTo(4);
-        assertThat(chart.at("/points/12/value").asLong()).isEqualTo(DashboardService.percent(dayAfter[0], dayAfter[1]));
+        assertThat(dayAfter[1] - dayBefore[1]).as("shipped").isEqualTo(3);
+        assertThat(chart.at("/points/11/value").asLong()).isEqualTo(DashboardService.percent(dayAfter[0], dayAfter[1]));
 
-        long[] oldBefore = counts(chart(before, "on-time").at("/points/4/note").asString());
-        long[] oldAfter = counts(chart.at("/points/4/note").asString());
+        long[] oldBefore = counts(chart(before, "on-time").at("/points/3/note").asString());
+        long[] oldAfter = counts(chart.at("/points/3/note").asString());
+        assertThat(chart.at("/points/3/day").asString()).isEqualTo(today.minusDays(10).toString());
         assertThat(oldAfter[1] - oldBefore[1]).isEqualTo(1);
         assertThat(oldAfter[0] - oldBefore[0]).isEqualTo(1);
 
         long[] weekBefore = counts(figureNode(before, "on-time-week").get("hint").asString());
         long[] weekAfter = counts(figureNode(after, "on-time-week").get("hint").asString());
         assertThat(weekAfter[0] - weekBefore[0]).isEqualTo(2);
-        assertThat(weekAfter[1] - weekBefore[1]).isEqualTo(4);
+        assertThat(weekAfter[1] - weekBefore[1]).isEqualTo(3);
         assertThat(figure(after, "on-time-week")).isEqualTo(DashboardService.percent(weekAfter[0], weekAfter[1]));
         assertThat(figureNode(after, "on-time-week").get("unit").asString()).isEqualTo("%");
         assertThat(figureNode(after, "on-time-week").get("link").asString()).isEqualTo("/outbound/orders");
 
-        JsonNode dueToday = figureNode(after, "due-today");
-        long shippedBefore = figureNode(before, "due-today").get("value").isNull() ? 0 : figure(before, "due-today");
-        long dueBefore = Long.parseLong(figureNode(before, "due-today").get("unit").asString().replaceAll("\\D", ""));
-        assertThat(dueToday.get("value").asLong()).isEqualTo(shippedBefore + 1);
-        assertThat(dueToday.get("unit").asString()).isEqualTo("of " + (dueBefore + 2) + " orders");
+        long[] todayBefore = counts(figureNode(before, "on-time-today").get("hint").asString());
+        JsonNode onTimeToday = figureNode(after, "on-time-today");
+        long[] todayAfter = counts(onTimeToday.get("hint").asString());
+        assertThat(todayAfter[0] - todayBefore[0]).isEqualTo(1);
+        assertThat(todayAfter[1] - todayBefore[1]).isEqualTo(2);
+        assertThat(onTimeToday.get("value").asLong()).isEqualTo(DashboardService.percent(todayAfter[0], todayAfter[1]));
+        assertThat(onTimeToday.get("unit").asString()).isEqualTo("%");
+        assertThat(onTimeToday.get("link").asString()).isEqualTo("/outbound/orders");
+        assertThat(chart.at("/points/13/note").asString()).isEqualTo(onTimeToday.get("hint").asString());
     }
 
     @Test
