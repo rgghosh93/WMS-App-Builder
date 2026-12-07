@@ -31,12 +31,15 @@ public class BuilderService {
     private final PreviewManager previews;
     private final TestDataService testData;
     private final ChangeImageRepository images;
+    private final ChangeDocumentRepository documents;
 
     public BuilderService(ChangeRequestRepository changes, ChangeEntryRepository entries, BuilderSettings settings,
-                          ObjectMapper mapper, PreviewManager previews, TestDataService testData, ChangeImageRepository images) {
+                          ObjectMapper mapper, PreviewManager previews, TestDataService testData, ChangeImageRepository images,
+                          ChangeDocumentRepository documents) {
         this.changes = changes;
         this.entries = entries;
         this.images = images;
+        this.documents = documents;
         this.settings = settings;
         this.mapper = mapper;
         this.previews = previews;
@@ -175,15 +178,37 @@ public class BuilderService {
     public record Picture(String name, String mediaType, String data) {
     }
 
+    /** Most documents in one message. */
+    static final int DOCUMENTS_AT_A_TIME = 3;
+    /** Most documents in one change request. */
+    static final int MOST_DOCUMENTS = 10;
+    /** Largest document, in bytes. */
+    static final int LARGEST_DOCUMENT = 10_000_000;
+    /** Most bytes of documents in one change request: all of them are sent to the agent every time it is asked something. */
+    static final long MOST_DOCUMENT_BYTES = 16_000_000;
+
+    /**
+     * A document someone attaches to what they say, such as a requirements document: a PDF, a Word document or a text
+     * file.
+     *
+     * @param data the file, base64
+     */
+    public record Attachment(String name, String data) {
+    }
+
     /** A new change request, with what the person asked for. The agent is to start on it. */
     @Transactional
-    public UUID create(String text, List<Picture> pictures, String userCode) {
+    public UUID create(String text, List<Picture> pictures, List<Attachment> attached, String userCode) {
         requireEnabled();
         List<Decoded> decoded = decode(pictures, 0);
+        List<Opened> opened = open(attached, 0, 0);
         Instant now = Instant.now();
-        ChangeRequest change = changes.save(new ChangeRequest(changes.nextNumber(), title(text), userCode, now));
+        String title = text != null && !text.isBlank() ? title(text)
+                : opened.isEmpty() || opened.get(0).name() == null ? "A change described in a document"
+                : title("Build what " + opened.get(0).name() + " describes");
+        ChangeRequest change = changes.save(new ChangeRequest(changes.nextNumber(), title, userCode, now));
         changes.flush();
-        add(change.getId(), ChangeEntry.Role.PERSON, said(change.getId(), text, decoded, userCode, now), null, null, null, now);
+        add(change.getId(), ChangeEntry.Role.PERSON, said(change.getId(), text, decoded, opened, userCode, now), null, null, null, now);
         changes.flush();
         start(change.getId(), now);
         return change.getId();
@@ -191,10 +216,11 @@ public class BuilderService {
 
     /** The person says more; the agent is to carry on. Said while it is waiting for answers, it is the answer. */
     @Transactional
-    public void say(UUID id, String text, List<Picture> pictures, String userCode) {
+    public void say(UUID id, String text, List<Picture> pictures, List<Attachment> attached, String userCode) {
         requireEnabled();
         requireOpen(find(id));
         List<Decoded> decoded = decode(pictures, images.countByChangeId(id));
+        List<Opened> opened = open(attached, documents.countByChangeId(id), documents.totalSize(id));
         Pending waiting = pending(entries.findByChangeIdOrderBySeq(id));
         Instant now = Instant.now();
         start(id, now);
@@ -202,7 +228,7 @@ public class BuilderService {
         if (waiting != null) {
             said.add(new Llm.ToolResult(waiting.callId(), "They answered in their own words instead; see their message.", false));
         }
-        said.addAll(said(id, text, decoded, userCode, now));
+        said.addAll(said(id, text, decoded, opened, userCode, now));
         add(id, ChangeEntry.Role.PERSON, said, null, null, null, now);
     }
 
@@ -210,9 +236,23 @@ public class BuilderService {
     private record Decoded(String name, String mediaType, byte[] bytes, String data) {
     }
 
-    /** What the person said: their words, then their pictures, kept apart and referred to. */
-    private List<Llm.Block> said(UUID id, String text, List<Decoded> pictures, String userCode, Instant now) {
+    /** A document as it was sent, read. */
+    private record Opened(String name, Documents.Read read, int size, String data) {
+    }
+
+    /**
+     * What the person said: their documents, their words, then their pictures, kept apart and referred to. Documents go
+     * first, so the agent has read them by the time it reads what is asked about them.
+     */
+    private List<Llm.Block> said(UUID id, String text, List<Decoded> pictures, List<Opened> attached, String userCode,
+                                 Instant now) {
         List<Llm.Block> blocks = new ArrayList<>();
+        for (Opened document : attached) {
+            ChangeDocument kept = documents.save(new ChangeDocument(id, document.read(), document.name(), document.size(),
+                    document.data(), userCode, now));
+            blocks.add(new Llm.Document(kept.getId().toString(), kept.getKind() == Documents.Kind.PDF, kept.getName(),
+                    kept.getPages(), null));
+        }
         if (text != null && !text.isBlank()) {
             blocks.add(new Llm.Text(text.strip()));
         }
@@ -263,6 +303,52 @@ public class BuilderService {
         return decoded;
     }
 
+    /** The documents sent, read and checked to be within the limits. */
+    static List<Opened> open(List<Attachment> attached, long already, long alreadyBytes) {
+        if (attached == null || attached.isEmpty()) {
+            return List.of();
+        }
+        if (attached.size() > DOCUMENTS_AT_A_TIME) {
+            throw ApiException.invalid("Attach at most " + DOCUMENTS_AT_A_TIME + " documents at a time",
+                    java.util.Map.of("documents", "at most " + DOCUMENTS_AT_A_TIME));
+        }
+        if (already + attached.size() > MOST_DOCUMENTS) {
+            throw ApiException.invalid("A change request can have at most " + MOST_DOCUMENTS + " documents; it has " + already
+                    + " already", java.util.Map.of("documents", "at most " + MOST_DOCUMENTS + " in all"));
+        }
+        List<Opened> opened = new ArrayList<>();
+        long total = alreadyBytes;
+        for (int i = 0; i < attached.size(); i++) {
+            Attachment document = attached.get(i);
+            String field = "documents[" + i + "]";
+            byte[] bytes;
+            try {
+                bytes = document == null || document.data() == null ? new byte[0]
+                        : java.util.Base64.getDecoder().decode(document.data().strip());
+            } catch (IllegalArgumentException e) {
+                throw ApiException.invalid("A document couldn't be read", java.util.Map.of(field, "couldn't be read"));
+            }
+            if (bytes.length == 0) {
+                throw ApiException.invalid("A document is empty", java.util.Map.of(field, "is empty"));
+            }
+            if (bytes.length > LARGEST_DOCUMENT) {
+                throw ApiException.invalid("A document is too big: at most 10 MB", java.util.Map.of(field, "is too big"));
+            }
+            total += bytes.length;
+            if (total > MOST_DOCUMENT_BYTES) {
+                throw ApiException.invalid("A change request's documents can come to at most 16 MB in all",
+                        java.util.Map.of(field, "is more than there is room for"));
+            }
+            String name = document.name() == null || document.name().isBlank() ? null : document.name().strip();
+            if (name != null && name.length() > 200) {
+                name = name.substring(0, 200);
+            }
+            Documents.Read read = Documents.read(name, bytes, field);
+            opened.add(new Opened(name, read, bytes.length, java.util.Base64.getEncoder().encodeToString(bytes)));
+        }
+        return opened;
+    }
+
     /** What kind of picture the bytes are, from how they start, whatever they were said to be; none if they aren't one. */
     static String typeOf(byte[] b) {
         if (b.length > 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
@@ -287,6 +373,14 @@ public class BuilderService {
         requireEnabled();
         find(id);
         return images.findByIdAndChangeId(imageId, id).orElseThrow(() -> ApiException.notFound("There is no such picture"));
+    }
+
+    /** A document attached to the change request, to download it. */
+    @Transactional(readOnly = true)
+    public ChangeDocument document(UUID id, UUID documentId) {
+        requireEnabled();
+        find(id);
+        return documents.findByIdAndChangeId(documentId, id).orElseThrow(() -> ApiException.notFound("There is no such document"));
     }
 
     /** The person answers the agent's questions; the agent is to carry on with the answers. */
@@ -494,9 +588,15 @@ public class BuilderService {
     List<Llm.Message> conversation(UUID id) {
         java.util.Map<String, String> pictures = new java.util.HashMap<>();
         images.findByChangeId(id).forEach(image -> pictures.put(image.getId().toString(), image.getData()));
+        java.util.Map<String, String> attached = new java.util.HashMap<>();
+        documents.findByChangeId(id).forEach(document -> attached.put(document.getId().toString(), document.forAgent()));
         return conversation(entries.findByChangeIdOrderBySeq(id).stream()
                 .map(e -> new Llm.Message(e.getRole() == ChangeEntry.Role.AGENT ? Llm.Role.ASSISTANT : Llm.Role.USER,
-                        blocks(e).stream().map(b -> b instanceof Llm.Image image ? image.withData(pictures.get(image.id())) : b).toList(),
+                        blocks(e).stream().map(b -> switch (b) {
+                            case Llm.Image image -> image.withData(pictures.get(image.id()));
+                            case Llm.Document document -> document.withContent(attached.get(document.id()));
+                            default -> b;
+                        }).toList(),
                         null))
                 .toList());
     }
@@ -644,6 +744,7 @@ public class BuilderService {
         return blocks.stream().map(block -> switch (block) {
             case Llm.Text text -> text;
             case Llm.Image image -> image;
+            case Llm.Document document -> document;
             case Llm.ToolCall call when call.name().equals(BuilderTools.PLAN) -> {
                 // The plan as written for them; how it will be built is for developers.
                 java.util.Map<String, Object> plan = new java.util.LinkedHashMap<>(call.input());
@@ -677,6 +778,7 @@ public class BuilderService {
         return blocks.stream().map(block -> switch (block) {
             case Llm.Text text -> text;
             case Llm.Image image -> image;
+            case Llm.Document document -> document;
             case Llm.ToolResult result -> new Llm.ToolResult(result.callId(), cut(result.content()), result.error());
             case Llm.ToolCall call -> {
                 java.util.Map<String, Object> input = new java.util.LinkedHashMap<>();

@@ -15,13 +15,16 @@ import com.anthropic.errors.OverloadedException;
 import com.anthropic.errors.PermissionDeniedException;
 import com.anthropic.errors.RateLimitException;
 import com.anthropic.errors.UnauthorizedException;
+import com.anthropic.models.messages.Base64PdfSource;
 import com.anthropic.models.messages.CacheControlEphemeral;
 import com.anthropic.models.messages.ContentBlock;
 import com.anthropic.models.messages.ContentBlockParam;
+import com.anthropic.models.messages.DocumentBlockParam;
 import com.anthropic.models.messages.Message;
 import com.anthropic.models.messages.MessageCreateParams;
 import com.anthropic.models.messages.MessageParam;
 import com.anthropic.models.messages.OutputConfig;
+import com.anthropic.models.messages.PlainTextSource;
 import com.anthropic.models.messages.StopReason;
 import com.anthropic.models.messages.TextBlockParam;
 import com.anthropic.models.messages.Tool;
@@ -130,10 +133,22 @@ public class AnthropicGateway implements LlmGateway {
                 // A picture that can't be found any more is said to be missing rather than left out silently.
                 case Llm.Image image -> ContentBlockParam.ofText(TextBlockParam.builder()
                         .text("(A picture was added here, but it can't be shown any more.)").build());
+                case Llm.Document document when document.content() != null && document.pdf() -> ContentBlockParam.ofDocument(
+                        DocumentBlockParam.builder().title(title(document))
+                                .source(Base64PdfSource.builder().data(document.content()).build()).build());
+                case Llm.Document document when document.content() != null -> ContentBlockParam.ofDocument(
+                        DocumentBlockParam.builder().title(title(document))
+                                .source(PlainTextSource.builder().data(document.content()).build()).build());
+                case Llm.Document document -> ContentBlockParam.ofText(TextBlockParam.builder()
+                        .text("(A document, " + title(document) + ", was attached here, but it can't be read any more.)").build());
             });
         }
         return message.role() == Llm.Role.USER ? MessageParam.ofUserOfContentBlockParams(blocks)
                 : MessageParam.ofAssistantOfContentBlockParams(blocks);
+    }
+
+    private static String title(Llm.Document document) {
+        return document.name() == null || document.name().isBlank() ? "an attached document" : document.name();
     }
 
     private static Map<String, JsonValue> json(Map<String, Object> values) {

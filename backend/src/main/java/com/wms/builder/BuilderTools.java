@@ -90,7 +90,10 @@ class BuilderTools {
                                 + "most important first",
                                 object(Map.of("requirement", text("What the WMS must do, in a sentence, like \"Receiving asks "
                                                 + "for the temperature of chilled items\""),
-                                        "detail", text("The rules and exceptions, if there are any"))), List.of("requirement")),
+                                        "detail", text("The rules and exceptions, if there are any"),
+                                        "source", text("Where it comes from in a document they attached, like \"Section "
+                                                + "3.2\" or a heading; leave it out if it doesn't come from one"))),
+                                        List.of("requirement")),
                         "changes", list("Where in the WMS people will find each change",
                                 object(Map.of("area", text("Where in the WMS, like \"Locations page\" or \"Handheld Move\""),
                                         "what", text("What will be different there"))), List.of("area", "what")),

@@ -255,6 +255,58 @@ describe('App Builder', () => {
     expect(within(card).queryByRole('button', { name: 'Approve plan and build' })).not.toBeInTheDocument();
   });
 
+  it("starts a change request from a requirements document alone, and refuses what the agent can't read", async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    show('/builder');
+    await screen.findByLabelText('Describe the change');
+    const send = screen.getByRole('button', { name: 'Send' });
+    expect(send).toBeDisabled();
+
+    await user.upload(screen.getByLabelText('Documents to attach'), new File(['old'], 'Spec.doc', { type: 'application/msword' }));
+    expect(await screen.findByText(/Spec.doc is an old Word document/)).toBeInTheDocument();
+    await user.upload(screen.getByLabelText('Documents to attach'), new File(['x'], 'sheet.xlsx'));
+    expect(await screen.findByText(/sheet.xlsx isn't a document the agent can read/)).toBeInTheDocument();
+
+    await user.upload(screen.getByLabelText('Documents to attach'), new File(['%PDF-1.4 spec'], 'Chilled spec.pdf', { type: 'application/pdf' }));
+    const waiting = await screen.findByRole('list', { name: 'Documents to send' });
+    expect(within(waiting).getByText('Chilled spec.pdf')).toBeInTheDocument();
+    expect(within(waiting).getByText('13 bytes')).toBeInTheDocument();
+    expect(send).toBeEnabled();
+
+    await user.click(send);
+    expect(sent[0]).toEqual({
+      method: 'POST',
+      path: '/api/builder/changes',
+      body: { text: '', documents: [{ name: 'Chilled spec.pdf', data: btoa('%PDF-1.4 spec') }] },
+    });
+  });
+
+  it('shows the documents people attached, to download', async () => {
+    const base = detail(false);
+    current = {
+      ...base,
+      entries: [
+        {
+          seq: 1,
+          role: 'PERSON',
+          blocks: [
+            { type: 'document', id: 'd1', pdf: true, name: 'Chilled spec.pdf', pages: 12 },
+            { type: 'text', text: 'Build this' },
+          ],
+          model: null,
+          at: '',
+        },
+        ...base.entries.slice(1),
+      ],
+    };
+    show('/builder/c1');
+    const attached = await screen.findByRole('list', { name: 'Attached documents' });
+    const link = within(attached).getByRole('link', { name: /Chilled spec.pdf/ });
+    expect(link).toHaveAttribute('href', '/api/builder/changes/c1/documents/d1');
+    expect(within(link).getByText('12 pages')).toBeInTheDocument();
+    expect(screen.getByText('Build this')).toBeInTheDocument();
+  });
+
   it('starts a change request from what someone describes', async () => {
     const user = userEvent.setup();
     show('/builder');

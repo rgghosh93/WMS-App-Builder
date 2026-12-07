@@ -445,6 +445,118 @@ class BuilderTest {
         assertThat(((Llm.Image) again.getLast()).data()).isEqualTo(PIXEL);
     }
 
+    /** A Word document, as Word saves one: its text is in word/document.xml, inside a zip. */
+    static String word(String body) throws Exception {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(bytes)) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("[Content_Types].xml"));
+            zip.write("<Types/>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.putNextEntry(new java.util.zip.ZipEntry("word/document.xml"));
+            zip.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/"
+                    + "wordprocessingml/2006/main\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">"
+                    + "<w:body>" + body + "</w:body></w:document>").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        return java.util.Base64.getEncoder().encodeToString(bytes.toByteArray());
+    }
+
+    @Test
+    void aWordDocumentIsReadAsTextThatKeepsItsShape() throws Exception {
+        String body = "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Chilled receiving</w:t></w:r></w:p>"
+                + "<w:p><w:r><w:t xml:space=\"preserve\">Receivers record </w:t></w:r><w:r><w:t>the temperature.</w:t></w:r></w:p>"
+                + "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/></w:numPr></w:pPr><w:r><w:t>Below 5 degrees</w:t></w:r></w:p>"
+                + "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Limit</w:t></w:r></w:p></w:tc></w:tr>"
+                + "<w:tr><w:tc><w:p><w:r><w:t>Milk</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>5</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+                + "<w:p><w:r><mc:AlternateContent><mc:Choice><w:t>Box</w:t></mc:Choice><mc:Fallback><w:t>Box again</w:t></mc:Fallback>"
+                + "</mc:AlternateContent></w:r></w:p>";
+        Documents.Read read = Documents.read("Chilled.docx", java.util.Base64.getDecoder().decode(word(body)), "documents[0]");
+        assertThat(read.kind()).isEqualTo(Documents.Kind.WORD);
+        assertThat(read.text()).isEqualTo("""
+                # Chilled receiving
+                Receivers record the temperature.
+                - Below 5 degrees
+                | Item | Limit |
+                | Milk | 5 |
+                Box""");
+
+        // Nothing outside the document is fetched.
+        String outside = "<?xml version=\"1.0\"?><!DOCTYPE d [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><d><t>&x;</t></d>";
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> Documents.wordText(
+                new java.io.ByteArrayInputStream(outside.getBytes(java.nio.charset.StandardCharsets.UTF_8))))
+                .isInstanceOf(javax.xml.stream.XMLStreamException.class);
+    }
+
+    @Test
+    void documentsAreReadByTheAgentFirstAndThePlanSaysWhereEachRequirementComesFrom() throws Exception {
+        Map<String, Object> plan = new java.util.LinkedHashMap<>(PLAN);
+        plan.put("requirements", List.of(Map.of("requirement", "Receiving asks for the temperature", "source", "Section 1")));
+        llm.uses(null, ScriptedLlm.call("p1", "propose_plan", plan));
+        String text = "# Chilled receiving\nReceivers record the temperature.";
+        Map<String, Object> notes = Map.of("name", "requirements.md",
+                "data", java.util.Base64.getEncoder().encodeToString(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        String pdf = java.util.Base64.getEncoder().encodeToString(
+                "%PDF-1.4\n1 0 obj << /Type /Pages /Count 1 >> endobj 2 0 obj << /Type /Page >> endobj\n%%EOF"
+                        .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        Map<String, Object> spec = Map.of("name", "Spec.pdf", "data", pdf);
+
+        // A document alone can start a change request: it says what is wanted.
+        String id = json(mvc.perform(post("/api/builder/changes").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("documents", List.of(notes, spec)))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).at("/change/id").asString();
+        JsonNode planned = settled(id);
+        assertThat(planned.at("/change/title").asString()).isEqualTo("Build what requirements.md describes");
+        JsonNode shown = planned.at("/entries/0/blocks/0");
+        assertThat(shown.get("type").asString()).isEqualTo("document");
+        assertThat(shown.get("name").asString()).isEqualTo("requirements.md");
+        assertThat(shown.get("pdf").asBoolean()).isFalse();
+        assertThat(shown.has("content")).as("the document is fetched on its own, not with the conversation").isFalse();
+        assertThat(planned.at("/entries/0/blocks/1/pdf").asBoolean()).isTrue();
+        assertThat(planned.at("/entries/0/blocks/1/pages").asInt()).isEqualTo(1);
+        assertThat(planned.at("/plan/latest").isMissingNode()).isFalse();
+
+        // The agent reads the text of a text document, and a PDF as it is; and it is told to start from them.
+        List<Llm.Block> sent = llm.requests.getFirst().messages().getFirst().blocks();
+        assertThat(sent.get(0)).isEqualTo(new Llm.Document(shown.get("id").asString(), false, "requirements.md", null, text));
+        assertThat(((Llm.Document) sent.get(1)).content()).isEqualTo(pdf);
+        assertThat(llm.requests.getFirst().system()).contains("requirements document");
+
+        // Downloaded as it was attached, never shown in the page.
+        String pdfId = planned.at("/entries/0/blocks/1/id").asString();
+        mvc.perform(get("/api/builder/changes/" + id + "/documents/" + pdfId))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().contentType("application/pdf"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .bytes(java.util.Base64.getDecoder().decode(pdf)));
+        mvc.perform(get("/api/builder/changes/" + id + "/documents/" + java.util.UUID.randomUUID())).andExpect(status().isNotFound());
+
+        // Only documents the agent can read, saying why not.
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("documents", List.of(Map.of("name", "sheet.xlsx", "data", "aGVsbG8="))))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors['documents[0]']").value(org.hamcrest.Matchers.containsString("Attach a PDF, a Word document")));
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("documents", List.of(Map.of("name", "old.doc",
+                                "data", java.util.Base64.getEncoder().encodeToString(new byte[] {(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, 1, 2})))))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors['documents[0]']").value(org.hamcrest.Matchers.containsString("Save it as .docx or PDF")));
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("documents", java.util.Collections.nCopies(4, notes)))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value("Attach at most 3 documents at a time"));
+
+        // A Word document said with more words.
+        llm.uses(null, ScriptedLlm.call("p2", "propose_plan", PLAN));
+        mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("text", "And this one", "documents", List.of(Map.of("name", "More.docx",
+                        "data", word("<w:p><w:r><w:t>Also chilled pallets.</w:t></w:r></w:p>")))))))
+                .andExpect(status().isAccepted());
+        settled(id);
+        List<Llm.Block> again = llm.requests.getLast().messages().getLast().blocks();
+        assertThat(again.get(again.size() - 2)).isInstanceOf(Llm.Document.class);
+        assertThat(((Llm.Document) again.get(again.size() - 2)).content()).isEqualTo("Also chilled pallets.");
+        assertThat(again.getLast()).isEqualTo(new Llm.Text("And this one"));
+    }
+
     @Test
     void theAgentAsksQuestionsAndWaitsForTheAnswers() throws Exception {
         llm.uses("Before I build this, a few questions.",

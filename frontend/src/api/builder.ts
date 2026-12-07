@@ -138,7 +138,21 @@ export type Block =
   | { type: 'tool_call'; id: string; name: string; input: Record<string, unknown> }
   | { type: 'tool_result'; callId: string; content: string; error: boolean }
   /** A picture someone added, like a screenshot; fetched on its own from {@link imageUrl}. */
-  | { type: 'image'; id: string; mediaType: string; name: string | null };
+  | { type: 'image'; id: string; mediaType: string; name: string | null }
+  /** A document someone attached, like a requirements document; downloaded from {@link documentUrl}. */
+  | { type: 'document'; id: string; pdf: boolean; name: string | null; pages: number | null };
+
+/** A document to attach to what you say, like a requirements document: a PDF, Word document or text file. */
+export interface Attachment {
+  name: string | null;
+  /** The file, base64. */
+  data: string;
+}
+
+/** Where a document attached to a change request is downloaded from. */
+export function documentUrl(changeId: string, documentId: string): string {
+  return `/api/builder/changes/${changeId}/documents/${documentId}`;
+}
 
 /** A picture to add to what you say, like a screenshot. */
 export interface Picture {
@@ -221,16 +235,20 @@ export function getChange(id: string, signal?: AbortSignal): Promise<ChangeDetai
   return request(`/api/builder/changes/${id}`, { signal });
 }
 
-/** What is said, with any pictures. */
-const said = (text: string, pictures: Picture[]) =>
-  JSON.stringify(pictures.length === 0 ? { text } : { text, images: pictures.map(({ name, mediaType, data }) => ({ name, mediaType, data })) });
+/** What is said, with any pictures and documents. */
+const said = (text: string, pictures: Picture[], documents: Attachment[]) =>
+  JSON.stringify({
+    text,
+    ...(pictures.length > 0 && { images: pictures.map(({ name, mediaType, data }) => ({ name, mediaType, data })) }),
+    ...(documents.length > 0 && { documents: documents.map(({ name, data }) => ({ name, data })) }),
+  });
 
-export function startChange(text: string, pictures: Picture[] = []): Promise<ChangeDetail> {
-  return request('/api/builder/changes', { method: 'POST', body: said(text, pictures) });
+export function startChange(text: string, pictures: Picture[] = [], documents: Attachment[] = []): Promise<ChangeDetail> {
+  return request('/api/builder/changes', { method: 'POST', body: said(text, pictures, documents) });
 }
 
-export function sayToAgent(id: string, text: string, pictures: Picture[] = []): Promise<ChangeDetail> {
-  return request(`/api/builder/changes/${id}/messages`, { method: 'POST', body: said(text, pictures) });
+export function sayToAgent(id: string, text: string, pictures: Picture[] = [], documents: Attachment[] = []): Promise<ChangeDetail> {
+  return request(`/api/builder/changes/${id}/messages`, { method: 'POST', body: said(text, pictures, documents) });
 }
 
 export function stopAgent(id: string): Promise<ChangeDetail> {

@@ -45,20 +45,36 @@ public class BuilderController {
     public record Say(@NotBlank(message = "Say what you'd like") @Size(max = 20_000, message = "is too long") String text) {
     }
 
-    /** What someone asks for or says to the agent, and the pictures they add to it, like screenshots. */
-    public record Message(@Size(max = 20_000, message = "is too long") String text, List<BuilderService.Picture> images) {
+    /**
+     * What someone asks for or says to the agent, the pictures they add to it, like screenshots, and the documents they
+     * attach, like a requirements document.
+     */
+    public record Message(@Size(max = 20_000, message = "is too long") String text, List<BuilderService.Picture> images,
+                          List<BuilderService.Attachment> documents) {
 
-        /** A change request starts from words; pictures can only go with them. */
+        private boolean saysNothing() {
+            return text == null || text.isBlank();
+        }
+
+        private boolean attachesNothing() {
+            return documents == null || documents.isEmpty();
+        }
+
+        private static com.wms.common.api.ApiException sayWhat() {
+            return com.wms.common.api.ApiException.invalid("Say what you'd like", java.util.Map.of("text", "Say what you'd like"));
+        }
+
+        /** A change request starts from words or a document that says what is wanted; pictures can only go with them. */
         void requireWords() {
-            if (text == null || text.isBlank()) {
-                throw com.wms.common.api.ApiException.invalid("Say what you'd like", java.util.Map.of("text", "Say what you'd like"));
+            if (saysNothing() && attachesNothing()) {
+                throw sayWhat();
             }
         }
 
-        /** Something has to be said or shown. */
+        /** Something has to be said, shown or attached. */
         void requireSomething() {
-            if ((text == null || text.isBlank()) && (images == null || images.isEmpty())) {
-                requireWords();
+            if (saysNothing() && attachesNothing() && (images == null || images.isEmpty())) {
+                throw sayWhat();
             }
         }
     }
@@ -96,7 +112,7 @@ public class BuilderController {
     public ResponseEntity<BuilderService.Detail> create(@Valid @RequestBody Message say,
                                                         @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
         say.requireWords();
-        UUID id = service.create(say.text(), say.images(), user.userCode());
+        UUID id = service.create(say.text(), say.images(), say.documents(), user.userCode());
         runner.begin(id);
         return ResponseEntity.created(URI.create("/api/builder/changes/" + id)).body(service.detail(id, developer(user)));
     }
@@ -110,7 +126,7 @@ public class BuilderController {
     public ResponseEntity<BuilderService.Detail> say(@PathVariable UUID id, @Valid @RequestBody Message say,
                                                      @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
         say.requireSomething();
-        service.say(id, say.text(), say.images(), user.userCode());
+        service.say(id, say.text(), say.images(), say.documents(), user.userCode());
         runner.begin(id);
         return ResponseEntity.accepted().body(service.detail(id, developer(user)));
     }
@@ -124,6 +140,20 @@ public class BuilderController {
                 .cacheControl(org.springframework.http.CacheControl.maxAge(java.time.Duration.ofDays(1)).cachePrivate())
                 .header("X-Content-Type-Options", "nosniff")
                 .body(java.util.Base64.getDecoder().decode(image.getData()));
+    }
+
+    /** A document someone attached to the conversation, to download; never shown in the page itself. */
+    @GetMapping("/changes/{id}/documents/{documentId}")
+    public ResponseEntity<byte[]> document(@PathVariable UUID id, @PathVariable UUID documentId) {
+        ChangeDocument document = service.document(id, documentId);
+        String name = document.getName() == null ? "document" : document.getName();
+        return ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.parseMediaType(document.getKind().mediaType))
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, org.springframework.http.ContentDisposition
+                        .attachment().filename(name, java.nio.charset.StandardCharsets.UTF_8).build().toString())
+                .cacheControl(org.springframework.http.CacheControl.maxAge(java.time.Duration.ofDays(1)).cachePrivate())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(java.util.Base64.getDecoder().decode(document.getOriginal()));
     }
 
     /** Answers to the questions the agent asked. */

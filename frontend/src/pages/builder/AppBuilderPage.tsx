@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Archive, CheckCircle2, Database, ExternalLink, FlaskConical, Hammer, ImagePlus, MessageCircleQuestion, Play, Plus, RotateCcw, Send, ShieldAlert, Square, X } from 'lucide-react';
+import { Archive, CheckCircle2, Database, ExternalLink, FlaskConical, FileText, Hammer, ImagePlus, MessageCircleQuestion, Paperclip, Play, Plus, RotateCcw, Send, ShieldAlert, Square, X } from 'lucide-react';
 import {
   acceptChange,
   answerQuestions,
@@ -9,6 +9,7 @@ import {
   reopenChange,
   builderStatus,
   getChange,
+  documentUrl,
   imageUrl,
   listChanges,
   markSeen,
@@ -25,8 +26,10 @@ import {
   type ChangeSummary,
   type Entry,
   type Picture,
+  type Attachment,
 } from '../../api/builder';
 import { attach, PICTURE_TYPES, PICTURES_AT_A_TIME, type Attached } from './pictures';
+import { DOCUMENT_TYPES, DOCUMENTS_AT_A_TIME, openDocument, sizeOf, type Opened } from './documents';
 import { errorMessage } from '../../api/http';
 import { QuestionsModal } from './QuestionsModal';
 import { BUILDER_SEEN } from './NotificationBell';
@@ -174,11 +177,11 @@ function NewChange({ onStarted }: { onStarted: (detail: ChangeDetail) => void })
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const send = async (text: string, pictures: Picture[]) => {
+  const send = async (text: string, pictures: Picture[], documents: Attachment[]) => {
     setSending(true);
     setError(null);
     try {
-      onStarted(await startChange(text, pictures));
+      onStarted(await startChange(text, pictures, documents));
       return true;
     } catch (e) {
       setError(errorMessage(e));
@@ -192,7 +195,8 @@ function NewChange({ onStarted }: { onStarted: (detail: ChangeDetail) => void })
       <h2>What would you like to change?</h2>
       <p className="muted">
         Say it the way you'd tell a colleague, for example: "When receiving chilled items, ask for the temperature on arrival and
-        don't let the LPN close without it."
+        don't let the LPN close without it." If you have a requirements document that already says what to build, attach it;
+        the agent will plan from it.
       </p>
       <Composer label="Describe the change" busy={sending} onSend={send} placeholder="Describe the change" wordsNeeded />
       {error && <p className="form__error">{error}</p>}
@@ -255,11 +259,11 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
     end.current?.scrollIntoView?.({ block: 'end' });
   }, [entryCount, working]);
 
-  const say = async (text: string, pictures: Picture[] = []) => {
+  const say = async (text: string, pictures: Picture[] = [], documents: Attachment[] = []) => {
     setSending(true);
     setSendError(null);
     try {
-      const updated = await sayToAgent(id, text, pictures);
+      const updated = await sayToAgent(id, text, pictures, documents);
       setDetail(updated);
       wasWorking.current = updated.change.working;
       onChanged();
@@ -955,13 +959,31 @@ function EntryView({
   const planned = allCalls.find((call) => call.name === 'propose_plan' && results.get(call.id)?.error === false);
   const calls = allCalls.filter((call) => call !== asked && call !== reported && call !== planned);
   const pictures = entry.blocks.filter((b): b is Extract<Block, { type: 'image' }> => b.type === 'image');
+  const documents = entry.blocks.filter((b): b is Extract<Block, { type: 'document' }> => b.type === 'document');
   // Answers to the agent's questions are kept as a tool result; they are what the person said.
   const answers =
-    entry.role === 'PERSON' && texts.length === 0 && !entry.blocks.some((b) => b.type === 'image')
+    entry.role === 'PERSON' && texts.length === 0 && pictures.length === 0 && documents.length === 0
       ? entry.blocks.filter((b): b is Extract<Block, { type: 'tool_result' }> => b.type === 'tool_result')
       : [];
   return (
     <>
+      {documents.length > 0 && (
+        <ul className="turn__documents" aria-label="Attached documents">
+          {documents.map((document, i) => (
+            <li key={document.id}>
+              <a className="document-chip" href={documentUrl(change.id, document.id)} download={document.name ?? undefined} title="Download the document">
+                <FileText size={16} aria-hidden="true" />
+                <span className="document-chip__name">{document.name ?? `Document ${i + 1}`}</span>
+                {document.pages !== null && (
+                  <span className="muted">
+                    {document.pages} {document.pages === 1 ? 'page' : 'pages'}
+                  </span>
+                )}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
       {texts.map((text, i) =>
         entry.role === 'AGENT' ? (
           <RichText key={i} text={text.text} />
@@ -1214,15 +1236,45 @@ function Composer({
   placeholder: string;
   busy: boolean;
   disabled?: boolean;
-  /** Pictures can't be sent on their own: a new change request starts from words. */
+  /** Pictures can't be sent on their own: a new change request starts from words or a document. */
   wordsNeeded?: boolean;
-  onSend: (text: string, pictures: Picture[]) => Promise<boolean | void>;
+  onSend: (text: string, pictures: Picture[], documents: Attachment[]) => Promise<boolean | void>;
 }) {
   const [text, setText] = useState('');
   const [pictures, setPictures] = useState<Attached[]>([]);
+  const [documents, setDocuments] = useState<Opened[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
+  const [dropping, setDropping] = useState(false);
   const chooser = useRef<HTMLInputElement>(null);
-  const ready = text.trim() !== '' || (!wordsNeeded && pictures.length > 0);
+  const documentChooser = useRef<HTMLInputElement>(null);
+  const ready = text.trim() !== '' || documents.length > 0 || (!wordsNeeded && pictures.length > 0);
+
+  const addDocuments = async (files: File[]) => {
+    setProblem(null);
+    if (files.length === 0) return;
+    if (documents.length + files.length > DOCUMENTS_AT_A_TIME) {
+      setProblem(`Attach at most ${DOCUMENTS_AT_A_TIME} documents at a time.`);
+      return;
+    }
+    try {
+      const added = await Promise.all(files.map(openDocument));
+      setDocuments((now) => [...now, ...added].slice(0, DOCUMENTS_AT_A_TIME));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // Files dropped on the box: pictures as pictures, anything else as documents, which says what it can't read.
+  const drop = (event: DragEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setDropping(false);
+    if (disabled || busy) return;
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    const images = files.filter((f) => PICTURE_TYPES.includes(f.type));
+    const others = files.filter((f) => !PICTURE_TYPES.includes(f.type));
+    if (images.length > 0) void add(images);
+    if (others.length > 0) void addDocuments(others);
+  };
 
   const add = async (files: File[]) => {
     setProblem(null);
@@ -1242,10 +1294,11 @@ function Composer({
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     if (!ready || busy || disabled) return;
-    const sent = await onSend(text.trim(), pictures);
+    const sent = await onSend(text.trim(), pictures, documents);
     if (sent !== false) {
       setText('');
       setPictures([]);
+      setDocuments([]);
       setProblem(null);
     }
   };
@@ -1266,7 +1319,17 @@ function Composer({
   };
 
   return (
-    <form className="composer" onSubmit={submit}>
+    <form
+      className={dropping ? 'composer composer--dropping' : 'composer'}
+      onSubmit={submit}
+      onDragOver={(event) => {
+        if (!event.dataTransfer?.types?.includes('Files')) return;
+        event.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={() => setDropping(false)}
+      onDrop={drop}
+    >
       <textarea
         aria-label={label}
         placeholder={placeholder}
@@ -1287,6 +1350,25 @@ function Composer({
                 className="icon-button composer__remove"
                 aria-label={`Remove ${picture.name ?? `picture ${i + 1}`}`}
                 onClick={() => setPictures((now) => now.filter((_, at) => at !== i))}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {documents.length > 0 && (
+        <ul className="composer__documents" aria-label="Documents to send">
+          {documents.map((document, i) => (
+            <li key={i} className="document-chip">
+              <FileText size={16} aria-hidden="true" />
+              <span className="document-chip__name">{document.name ?? `Document ${i + 1}`}</span>
+              <span className="muted">{sizeOf(document.size)}</span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={`Remove ${document.name ?? `document ${i + 1}`}`}
+                onClick={() => setDocuments((now) => now.filter((_, at) => at !== i))}
               >
                 <X size={14} aria-hidden="true" />
               </button>
@@ -1318,7 +1400,29 @@ function Composer({
             <ImagePlus size={16} aria-hidden="true" />
             Add picture
           </button>
-          <span className="muted">Paste a screenshot, or Ctrl+Enter to send</span>
+          <input
+            ref={documentChooser}
+            type="file"
+            accept={DOCUMENT_TYPES.join(',')}
+            multiple
+            hidden
+            aria-label="Documents to attach"
+            onChange={(e) => {
+              void addDocuments(Array.from(e.target.files ?? []));
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            className="button button--quiet"
+            onClick={() => documentChooser.current?.click()}
+            disabled={disabled || busy || documents.length >= DOCUMENTS_AT_A_TIME}
+            title="A PDF, Word document or text file, like a requirements document"
+          >
+            <Paperclip size={16} aria-hidden="true" />
+            Attach document
+          </button>
+          <span className="muted">Paste a screenshot or drop a file, or Ctrl+Enter to send</span>
         </span>
         <button type="submit" className="button button--primary" disabled={busy || disabled || !ready}>
           <Send size={16} aria-hidden="true" />

@@ -4480,3 +4480,56 @@ a.dash-row:hover {
   height: 120px;
   max-width: 220px;
 }
+
+.plan__source {
+  font-size: 0.85em;
+  color: var(--muted, #5b6472);
+  font-style: italic;
+}
+
+.composer__documents,
+.turn__documents {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.turn__documents {
+  margin: 6px 0;
+}
+
+.document-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border, #d9dde3);
+  border-radius: 6px;
+  background: #fff;
+  max-width: 320px;
+  color: inherit;
+  text-decoration: none;
+}
+
+a.document-chip:hover {
+  border-color: var(--accent, #2563eb);
+}
+
+.document-chip__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.document-chip .muted {
+  white-space: nowrap;
+  font-size: 0.85em;
+}
+
+.composer--dropping {
+  outline: 2px dashed var(--accent, #2563eb);
+  outline-offset: 4px;
+}

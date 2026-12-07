@@ -61,8 +61,9 @@ public final class Llm {
             @JsonSubTypes.Type(value = Text.class, name = "text"),
             @JsonSubTypes.Type(value = ToolCall.class, name = "tool_call"),
             @JsonSubTypes.Type(value = ToolResult.class, name = "tool_result"),
-            @JsonSubTypes.Type(value = Image.class, name = "image")})
-    public sealed interface Block permits Text, ToolCall, ToolResult, Image {
+            @JsonSubTypes.Type(value = Image.class, name = "image"),
+            @JsonSubTypes.Type(value = Document.class, name = "document")})
+    public sealed interface Block permits Text, ToolCall, ToolResult, Image, Document {
     }
 
     public record Text(String text) implements Block {
@@ -85,6 +86,21 @@ public final class Llm {
 
         public Image withData(String data) {
             return new Image(id, mediaType, name, data);
+        }
+    }
+
+    /**
+     * A document someone attached, such as a requirements document. It is kept apart from the conversation, which
+     * refers to it by {@code id}.
+     *
+     * @param pdf     whether it is a PDF, which the model reads itself; otherwise it is sent as text
+     * @param content a PDF base64, or a document's text; filled in only to send it to the model, never kept with the
+     *                conversation
+     */
+    public record Document(String id, boolean pdf, String name, Integer pages, @JsonIgnore String content) implements Block {
+
+        public Document withContent(String content) {
+            return new Document(id, pdf, name, pages, content);
         }
     }
 

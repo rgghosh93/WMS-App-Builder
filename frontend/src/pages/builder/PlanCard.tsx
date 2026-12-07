@@ -4,7 +4,8 @@ import { CheckCircle2, FileText, Hammer, ListChecks, X } from 'lucide-react';
 /** The agent's plan for a change, proposed before it builds anything. */
 export interface ChangePlan {
   summary: string;
-  requirements: { requirement: string; detail: string | null }[];
+  /** Each with where it comes from in a document the person attached, if it does. */
+  requirements: { requirement: string; detail: string | null; source: string | null }[];
   changes: { area: string; what: string }[];
   acceptance: string[];
   assumptions: string[];
@@ -23,7 +24,7 @@ export function readPlan(input: Record<string, unknown>): ChangePlan {
   return {
     summary: text(input.summary),
     requirements: objects(input.requirements)
-      .map((r) => ({ requirement: text(r.requirement), detail: text(r.detail) || null }))
+      .map((r) => ({ requirement: text(r.requirement), detail: text(r.detail) || null, source: text(r.source) || null }))
       .filter((r) => r.requirement.trim() !== ''),
     changes: objects(input.changes).map((c) => ({ area: text(c.area), what: text(c.what) })),
     acceptance: texts(input.acceptance),
@@ -161,6 +162,7 @@ function PlanPage({ plan, state, title, number, technical, onApprove, onClose }:
                   <span className="summary__check">
                     <span>{r.requirement}</span>
                     {r.detail && <span className="muted">{r.detail}</span>}
+                    {r.source && <span className="plan__source">From the document: {r.source}</span>}
                   </span>
                 </li>
               ))}
