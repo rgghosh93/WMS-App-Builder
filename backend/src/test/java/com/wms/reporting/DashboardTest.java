@@ -137,8 +137,9 @@ class DashboardTest {
 
         long[] weekBefore = counts(figureNode(before, "on-time-week").get("hint").asString());
         long[] weekAfter = counts(figureNode(after, "on-time-week").get("hint").asString());
-        assertThat(weekAfter[0] - weekBefore[0]).isEqualTo(2);
-        assertThat(weekAfter[1] - weekBefore[1]).isEqualTo(3);
+        // Two days ago (2 of 3) and today (1 of 2); ten days ago is outside the last 7 days.
+        assertThat(weekAfter[0] - weekBefore[0]).isEqualTo(3);
+        assertThat(weekAfter[1] - weekBefore[1]).isEqualTo(5);
         assertThat(figure(after, "on-time-week")).isEqualTo(DashboardService.percent(weekAfter[0], weekAfter[1]));
         assertThat(figureNode(after, "on-time-week").get("unit").asString()).isEqualTo("%");
         assertThat(figureNode(after, "on-time-week").get("link").asString()).isEqualTo("/outbound/orders");

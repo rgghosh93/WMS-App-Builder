@@ -241,6 +241,7 @@ class OutboundSliceTest {
     @Test
     void ordersShippedTodayShowOnTimeShippingOnTheDashboard() throws Exception {
         JsonNode before = onTimeToday();
+        JsonNode weekBefore = figure("on-time-week");
         LocalDate today = LocalDate.now();
         List<String> ids = new ArrayList<>();
         for (int i = 0; i < 7; i++) {
@@ -279,15 +280,27 @@ class OutboundSliceTest {
             assertThat(after.get("hint").asString()).isEqualTo("4 of 6 orders on time");
             assertThat(after.get("value").asLong()).isEqualTo(67);
         }
+
+        // The last 7 days include today, so they fill in too.
+        JsonNode weekAfter = figure("on-time-week");
+        long[] weekWas = counts(weekBefore.get("hint").asString());
+        long[] weekNow = counts(weekAfter.get("hint").asString());
+        assertThat(weekNow[0] - weekWas[0]).as("on time this week").isEqualTo(4);
+        assertThat(weekNow[1] - weekWas[1]).as("counted this week").isEqualTo(6);
+        assertThat(weekAfter.get("value").isNull()).isFalse();
     }
 
     private JsonNode onTimeToday() throws Exception {
+        return figure("on-time-today");
+    }
+
+    private JsonNode figure(String key) throws Exception {
         for (JsonNode f : get("/api/dashboards/outbound").get("figures")) {
-            if (f.get("key").asString().equals("on-time-today")) {
+            if (f.get("key").asString().equals(key)) {
                 return f;
             }
         }
-        throw new AssertionError("no on-time-today figure");
+        throw new AssertionError("no " + key + " figure");
     }
 
     /** {on time, counted} from "4 of 6 orders on time"; nothing from "No orders ...". */

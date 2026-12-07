@@ -189,7 +189,7 @@ public class DashboardService {
         long onTimeToday = onTime.onTime()[DAYS - 1];
         long week = 0;
         long weekOnTime = 0;
-        for (int i = DAYS - 1 - WEEK; i < DAYS - 1; i++) {
+        for (int i = DAYS - WEEK; i < DAYS; i++) {
             week += onTime.shipped()[i];
             weekOnTime += onTime.onTime()[i];
         }
@@ -217,7 +217,7 @@ public class DashboardService {
                         new Attention("short-orders", "Short of stock", "Every open order has its stock.", short_)));
     }
 
-    /** How many full days before today the 7-day on-time figure covers. */
+    /** How many days the 7-day on-time figure covers, today included. */
     static final int WEEK = 7;
 
     /**
