@@ -237,6 +237,7 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
   }, [load]);
 
   const working = detail?.change.working ?? false;
+  const accepted = detail?.change.status === 'ACCEPTED';
   const previewStarting =
     detail?.preview?.state === 'STARTING' || detail?.regression?.state === 'RUNNING';
   useEffect(() => {
@@ -410,7 +411,7 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
                 technical={technical}
                 planState={(callId) => planState(detail, callId)}
                 onApprovePlan={
-                  detail.change.planning && !working && !detail.questions && !detail.discarded
+                  detail.change.planning && !working && !detail.questions && !detail.discarded && !accepted
                     ? (callId) => act(() => approvePlan(id, callId), onChanged)
                     : null
                 }
@@ -437,7 +438,7 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
       )}
       <div ref={end} />
 
-      {!detail.discarded && (
+      {!detail.discarded && !accepted && (
         <Composer
           label="Reply to the agent"
           placeholder={
@@ -573,6 +574,18 @@ function ChangeActions({
   const tests = detail.regression;
   const testing = tests?.state === 'RUNNING';
   const testsCount = tests?.upToDate && (tests.state === 'PASSED' || tests.state === 'FAILED') ? tests.state : null;
+
+  // Accepted is done: it can still be previewed, but nothing more is changed, tested or accepted.
+  if (detail.change.status === 'ACCEPTED') {
+    return status?.previews && !detail.preview && !nothing ? (
+      <div className="button-row">
+        <button type="button" className="button" onClick={onPreview} disabled={busy}>
+          <Play size={16} aria-hidden="true" />
+          Preview
+        </button>
+      </div>
+    ) : null;
+  }
 
   if (discarding) {
     return (
@@ -763,6 +776,7 @@ function RegressionPanel({
 }) {
   const tests = detail.regression!;
   const busy = detail.change.working;
+  const accepted = detail.change.status === 'ACCEPTED';
   const parts = [
     ['Server', tests.server],
     ['Screens', tests.screens],
@@ -822,10 +836,10 @@ function RegressionPanel({
         </>
       )}
       {tests.state === 'STOPPED' && <p>The regression tests didn't finish: the App Builder stopped while they ran.</p>}
-      {tests.state !== 'RUNNING' && !tests.upToDate && (
+      {tests.state !== 'RUNNING' && !tests.upToDate && !accepted && (
         <p className="builder__stale">The change has changed since they ran, so this is for the change as it was.</p>
       )}
-      {tests.state !== 'RUNNING' && (
+      {tests.state !== 'RUNNING' && !accepted && (
         <div className="button-row">
           {tests.state === 'FAILED' && tests.upToDate && (
             <button type="button" className="button button--primary" onClick={onFix} disabled={busy}>
@@ -852,7 +866,9 @@ function AcceptedNote({ detail }: { detail: ChangeDetail }) {
   const accepted = detail.accepted!;
   return (
     <p className={accepted.upToDate ? 'notice-info' : 'notice-info builder__stale'} role="status">
-      {accepted.upToDate
+      {detail.change.status === 'ACCEPTED'
+        ? `Accepted into ${accepted.into} by ${accepted.by} on ${new Date(accepted.at).toLocaleString()}. This change request is done, so it can only be read: what was asked, the plan and what the agent did are below. Start a new change request for anything else.`
+        : accepted.upToDate
         ? `Accepted into ${accepted.into} by ${accepted.by} on ${new Date(accepted.at).toLocaleString()}.`
         : `Changed since ${accepted.by} accepted it on ${new Date(accepted.at).toLocaleString()}. Accept it again to put the changes into ${accepted.into}.`}
     </p>

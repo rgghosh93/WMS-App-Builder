@@ -155,7 +155,7 @@ public class BuilderService {
         }
         return new Detail(summary(change), shown, developer ? files : List.of(), developer ? change.getBranch() : null, problem,
                 developer ? change.getInputTokens() : 0, developer ? change.getOutputTokens() : 0, accepted, preview,
-                change.isWorking() || closed(change) ? null : pending(kept),
+                change.isWorking() || closed(change) || finalised(change) ? null : pending(kept),
                 closed(change) ? new Discarded(change.getDiscardedAt(), change.getDiscardedBy(), change.getDiscardReason()) : null,
                 developer, preview == null ? null : testData.view(id, developer),
                 RegressionTests.view(change, head, developer, mapper),
@@ -218,7 +218,7 @@ public class BuilderService {
     @Transactional
     public void say(UUID id, String text, List<Picture> pictures, List<Attachment> attached, String userCode) {
         requireEnabled();
-        requireOpen(find(id));
+        requireChangeable(find(id));
         List<Decoded> decoded = decode(pictures, images.countByChangeId(id));
         List<Opened> opened = open(attached, documents.countByChangeId(id), documents.totalSize(id));
         Pending waiting = pending(entries.findByChangeIdOrderBySeq(id));
@@ -387,7 +387,7 @@ public class BuilderService {
     @Transactional
     public void answer(UUID id, String callId, List<Answer> answers) {
         requireEnabled();
-        requireOpen(find(id));
+        requireChangeable(find(id));
         Pending waiting = pending(entries.findByChangeIdOrderBySeq(id));
         if (waiting == null || !waiting.callId().equals(callId)) {
             throw ApiException.conflict("Those questions have been answered already", java.util.Map.of());
@@ -432,7 +432,7 @@ public class BuilderService {
     public void approvePlan(UUID id, String callId, String by) {
         requireEnabled();
         ChangeRequest change = find(id);
-        requireOpen(change);
+        requireChangeable(change);
         if (!change.isPlanning()) {
             throw ApiException.conflict("The plan is approved already", java.util.Map.of());
         }
@@ -506,6 +506,9 @@ public class BuilderService {
     public boolean discard(UUID id, String by, String reason) {
         requireEnabled();
         ChangeRequest change = find(id);
+        if (finalised(change)) {
+            throw ApiException.conflict("This change request is accepted, so it stays as it is.", java.util.Map.of());
+        }
         String why = reason == null || reason.isBlank() ? null : reason.strip();
         if (changes.discard(id, by, why, Instant.now()) == 0) {
             throw ApiException.conflict("This change request is closed already", java.util.Map.of());
@@ -531,6 +534,20 @@ public class BuilderService {
     static void requireOpen(ChangeRequest change) {
         if (closed(change)) {
             throw ApiException.conflict("This change request is closed. Reopen it to carry on.", java.util.Map.of());
+        }
+    }
+
+    /** Once accepted, a change request is done: what it says and what was built are kept as they are. */
+    static boolean finalised(ChangeRequest change) {
+        return change.getStatus() == ChangeRequest.Status.ACCEPTED;
+    }
+
+    /** It can still be worked on: it is neither closed nor accepted. */
+    static void requireChangeable(ChangeRequest change) {
+        requireOpen(change);
+        if (finalised(change)) {
+            throw ApiException.conflict("This change request is accepted, so it can't be changed any more. "
+                    + "Start a new change request for anything else.", java.util.Map.of());
         }
     }
 
@@ -678,7 +695,7 @@ public class BuilderService {
     ChangeRequest beginAccepting(UUID id) {
         requireEnabled();
         ChangeRequest change = find(id);
-        requireOpen(change);
+        requireChangeable(change);
         start(id, Instant.now());
         return change;
     }

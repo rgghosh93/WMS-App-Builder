@@ -71,7 +71,8 @@ interface ChangeRequestRepository extends JpaRepository<ChangeRequest, UUID> {
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update ChangeRequest c set c.status = com.wms.builder.ChangeRequest.Status.ACCEPTED, c.acceptedAt = :now, "
-            + "c.acceptedBy = :by, c.acceptedCommit = :commit, c.updatedAt = :now where c.id = :id")
+            + "c.acceptedBy = :by, c.acceptedCommit = :commit, c.attention = null, c.attentionAt = null, c.updatedAt = :now "
+            + "where c.id = :id")
     int accepted(@Param("id") UUID id, @Param("by") String by, @Param("commit") String commit, @Param("now") Instant now);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
