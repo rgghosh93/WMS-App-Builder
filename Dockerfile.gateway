@@ -1,0 +1,14 @@
+# The preview gateway: opens previews of App Builder changes from wms-builder, whose own ports people can't reach. See
+# gateway/Gateway.java. Build: docker build -f Dockerfile.gateway -t wms-preview .
+
+FROM eclipse-temurin:21-jdk-alpine AS build
+WORKDIR /src
+COPY gateway/Gateway.java ./
+RUN javac -d /out Gateway.java
+
+FROM eclipse-temurin:21-jre-alpine
+RUN addgroup -S gateway && adduser -S -G gateway gateway
+COPY --from=build /out /app
+USER gateway
+EXPOSE 10000
+ENTRYPOINT ["java", "-Xmx96m", "-XX:+ExitOnOutOfMemoryError", "-cp", "/app", "Gateway"]

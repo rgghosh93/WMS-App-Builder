@@ -852,7 +852,7 @@ function PreviewPanel({
               }:`
             : "The preview is running with the demo warehouse, because this WMS's data can't be copied here:"}{' '}
           <a href={preview.url ?? undefined} target="_blank" rel="noreferrer">
-            {preview.url} <ExternalLink size={14} aria-hidden="true" />
+            {where(preview.url)} <ExternalLink size={14} aria-hidden="true" />
           </a>
           {!preview.upToDate && (
             <span className="builder__stale"> It shows the change as it was; restart it to see the latest.</span>
@@ -1221,6 +1221,16 @@ export function stepLabel(call: Extract<Block, { type: 'tool_call' }>): string {
       return `Ran the ${input.which === 'frontend' ? 'screen' : 'server'} checks${input.only ? ` (${String(input.only)})` : ''}`;
     default:
       return call.name;
+  }
+}
+
+/** Where a preview is, as shown: its web address, without the signed part of the link that lets people in. */
+function where(url: string | null): string {
+  if (!url) return '';
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url;
   }
 }
 

@@ -110,3 +110,40 @@ services:
         sync: false
       - key: WMS_BUILDER_GITHUB_TOKEN
         sync: false
+      # Previews of changes, opened through wms-preview below: one at a time, beside the server and the agent's work.
+      - key: WMS_BUILDER_PREVIEWS
+        value: "true"
+      - key: WMS_BUILDER_PREVIEW_PORTS
+        value: 8090-8090
+      # wms-preview's web address. If Render gave it a different one, change it here and in the service's Environment tab.
+      - key: WMS_PREVIEW_GATEWAY_URL
+        value: https://wms-preview.onrender.com
+      # Signs the links to previews; wms-preview checks them with the same secret.
+      - key: WMS_PREVIEW_GATEWAY_SECRET
+        generateValue: true
+
+  # Opens previews of App Builder changes. A preview runs inside wms-builder on a port people can't reach; this passes
+  # everything on to it over Render's private network. It has a web address of its own, so a preview's screens, which run
+  # the agent's code, can never act as the person on the App Builder. Free: it only sends to wms-builder, never receives
+  # private traffic, and it sleeps when no one is using it.
+  - type: web
+    name: wms-preview
+    runtime: docker
+    plan: free
+    region: virginia
+    branch: builder
+    dockerfilePath: ./Dockerfile.gateway
+    dockerContext: .
+    healthCheckPath: /__preview/health
+    autoDeployTrigger: commit
+    buildFilter:
+      paths:
+        - gateway/**
+        - Dockerfile.gateway
+    envVars:
+      - key: PREVIEW_HOST
+        fromService: { type: web, name: wms-builder, property: host }
+      - key: PREVIEW_PORTS
+        value: 8090-8090
+      - key: WMS_PREVIEW_GATEWAY_SECRET
+        fromService: { type: web, name: wms-builder, envVarKey: WMS_PREVIEW_GATEWAY_SECRET }

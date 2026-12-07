@@ -64,8 +64,16 @@ JDK and Node so the agent can work on the code and run its checks, and keeps eac
 
 - Change requests start from `builder` on GitHub. **Accept** merges a change into `builder` and pushes it, which redeploys
   wms-builder with it: the App Builder is unavailable for a few minutes while it does.
-- **Previews** are off in the cloud: a Render service can't open extra ports for them. Try changes by accepting them into
-  wms-builder, or preview them on your own computer.
+- **Previews** run inside wms-builder, one at a time, and are opened through **wms-preview**: a small free service of its
+  own ([`gateway/Gateway.java`](gateway/Gateway.java), [`Dockerfile.gateway`](Dockerfile.gateway)) that passes everything
+  on to the preview over Render's private network. The App Builder's **Open** link is signed for that preview and lasts
+  12 hours. wms-preview has a web address of its own, so a preview's screens, which run the agent's code, can never act as
+  you on the App Builder. A preview starts with the demo warehouse (wms-builder's PostgreSQL data can't be copied into
+  one) and you sign in with the user and password the App Builder shows. **Make test data** works inside it as it does
+  locally. wms-preview is free, so it sleeps when unused: the first page after a while takes up to a minute.
+- If Render gives wms-preview a web address other than `https://wms-preview.onrender.com`, set `WMS_PREVIEW_GATEWAY_URL` on
+  wms-builder to the one it got. A preview takes about 600 MB beside the server and the agent's builds; if wms-builder
+  restarts for lack of memory while one runs, move it to a plan with more.
 - The agent's builds and checks run code it wrote, so they get none of the service's secrets: not the Claude key, the
   GitHub token or the database's settings. Only git is given the GitHub token, as a header.
 

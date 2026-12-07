@@ -59,8 +59,11 @@ public class PreviewManager {
     public enum Data { COPY, DEMO }
 
     /** How to start a preview: its port, whether it loads the demo warehouse, and the key test data is made with. */
-    /** @param builderUrl where this App Builder listens, so the preview's screens can ask it for test data */
-    record Launch(int port, boolean demoData, String key, String builderUrl) {
+    /**
+     * @param builderUrl where this App Builder listens, so the preview's screens can ask it for test data
+     * @param memory     the most memory the preview's server may take, like 768m
+     */
+    record Launch(int port, boolean demoData, String key, String builderUrl, String memory) {
     }
 
     /** Where a running preview is, and its key: what making test data in it takes. Never shown to anyone. */
@@ -98,11 +101,17 @@ public class PreviewManager {
     private Launcher launcher = PreviewManager::spring;
 
     private final org.springframework.core.env.Environment environment;
+    private final PreviewGateway gateway;
+    private final String memory;
 
-    public PreviewManager(BuilderSettings settings, EnvironmentCopy copy, org.springframework.core.env.Environment environment) {
+    public PreviewManager(BuilderSettings settings, EnvironmentCopy copy, org.springframework.core.env.Environment environment,
+                          PreviewGateway gateway,
+                          @org.springframework.beans.factory.annotation.Value("${wms.builder.preview-memory:768m}") String memory) {
         this.settings = settings;
         this.copy = copy;
         this.environment = environment;
+        this.gateway = gateway;
+        this.memory = memory;
     }
 
     /** This server, as its previews reach it on this computer. */
@@ -173,7 +182,7 @@ public class PreviewManager {
         if (preview == null) {
             return null;
         }
-        return new View(preview.state, preview.state == State.FAILED ? null : "http://127.0.0.1:" + preview.port, preview.commit,
+        return new View(preview.state, preview.state == State.FAILED ? null : gateway.link(preview.port), preview.commit,
                 preview.commit.equals(head), preview.step, preview.problem, preview.since, preview.signIn, preview.data,
                 preview.copiedAt);
     }
@@ -253,11 +262,17 @@ public class PreviewManager {
                         deleteTree(dataDir());
                     }
                 }
-                step = data == Data.COPY ? "Starting the server on the copy of the data" : "Starting the server with a fresh demo warehouse";
+                step = data == Data.COPY ? "Building and starting the server on the copy of the data"
+                        : "Building and starting the server with a fresh demo warehouse";
                 if (stopped) {
                     return;
                 }
-                handle = launcher.start(workspace, new Launch(port, data == Data.DEMO, key, builderUrl()), log);
+                handle = launcher.start(workspace, new Launch(port, data == Data.DEMO, key, builderUrl(), memory), log);
+                if (stopped) {
+                    // Stopped while it was being built: what was started is stopped too.
+                    handle.stop();
+                    return;
+                }
                 Instant until = Instant.now().plus(STARTING_LIMIT);
                 while (!stopped && Instant.now().isBefore(until)) {
                     if (!handle.isAlive()) {
@@ -393,18 +408,49 @@ public class PreviewManager {
         return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
+    /** Longest the preview's server may take to build. */
+    static final Duration BUILDING_LIMIT = Duration.ofMinutes(10);
+
     /**
-     * The checkout's server through Maven, as a developer runs it: on its own port, with the App Builder off, as a preview
-     * that test data can be made in with its key.
+     * The checkout's server, built with Maven and then started on its own: on its own port, with the App Builder off, as a
+     * preview that test data can be made in with its key. Maven is done before the server starts, so a preview takes only
+     * the server's memory while it runs.
      */
     private static Handle spring(Workspace workspace, Launch launch, Path log) throws IOException {
         Files.createDirectories(log.getParent());
-        ProcessBuilder builder = new ProcessBuilder(Commands.maven(workspace, "-B", "-q", "spring-boot:run",
-                "-Dspring-boot.run.arguments=--server.port=" + launch.port() + " --wms.builder.enabled=false --wms.demo-data.enabled="
-                        + launch.demoData() + " --wms.preview.enabled=true --wms.preview.key=" + launch.key()
-                        + " --wms.preview.builder-url=" + launch.builderUrl()))
-                .directory(workspace.resolve("backend").toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
+        Path backend = workspace.resolve("backend");
+        ProcessBuilder build = new ProcessBuilder(Commands.maven(workspace, "-B", "-q", "-DskipTests", "package"))
+                .directory(backend.toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
         // A preview runs the change's code: it gets none of this server's secrets, and a database of its own.
+        Workspace.secure(build.environment(), false);
+        build.environment().remove("SPRING_PROFILES_ACTIVE");
+        Process building = build.start();
+        try {
+            if (!building.waitFor(BUILDING_LIMIT.toMinutes(), java.util.concurrent.TimeUnit.MINUTES)) {
+                building.descendants().forEach(ProcessHandle::destroyForcibly);
+                building.destroyForcibly();
+                throw new Workspace.Refused("The preview's server didn't build within " + BUILDING_LIMIT.toMinutes() + " minutes.");
+            }
+        } catch (InterruptedException e) {
+            building.descendants().forEach(ProcessHandle::destroyForcibly);
+            building.destroyForcibly();
+            Thread.currentThread().interrupt();
+            throw new IOException("Stopped while building the preview's server", e);
+        }
+        if (building.exitValue() != 0) {
+            throw new Workspace.Refused("The preview's server didn't build.\n" + tail(log));
+        }
+        Path jar;
+        try (Stream<Path> built = Files.list(backend.resolve("target"))) {
+            jar = built.filter(p -> p.getFileName().toString().endsWith(".jar") && !p.getFileName().toString().endsWith("-plain.jar"))
+                    .findFirst().orElseThrow(() -> new Workspace.Refused("The preview's server built, but there is nothing to start."));
+        }
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        ProcessBuilder builder = new ProcessBuilder(java, "-Xmx" + launch.memory(), "-XX:+ExitOnOutOfMemoryError", "-jar",
+                jar.toString(), "--server.port=" + launch.port(), "--wms.builder.enabled=false",
+                "--wms.demo-data.enabled=" + launch.demoData(), "--wms.preview.enabled=true", "--wms.preview.key=" + launch.key(),
+                "--wms.preview.builder-url=" + launch.builderUrl())
+                .directory(backend.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()));
         Workspace.secure(builder.environment(), false);
         builder.environment().remove("SPRING_PROFILES_ACTIVE");
         Process process = builder.start();

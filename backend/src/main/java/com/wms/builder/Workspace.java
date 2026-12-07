@@ -21,7 +21,7 @@ public class Workspace {
 
     /** What the agent may not change: how the WMS is built and deployed, and the builder, which must not widen its own reach. */
     static final List<String> PROTECTED = List.of(
-            ".github/", ".mvn/", "render.yaml", "Dockerfile", ".dockerignore", ".gitignore", "backend/mvnw", "backend/mvnw.cmd",
+            ".github/", ".mvn/", "render.yaml", "Dockerfile", "gateway/", ".dockerignore", ".gitignore", "backend/mvnw", "backend/mvnw.cmd",
             "backend/pom.xml", "backend/src/main/java/com/wms/builder/", "backend/src/test/java/com/wms/builder/",
             "frontend/src/pages/builder/", "frontend/src/api/builder.ts", "backend/src/main/resources/application-cloud.properties");
 
