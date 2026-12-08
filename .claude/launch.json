@@ -12,6 +12,18 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "C:\\Users\\rghosh\\WMS App Builder\\frontend", "run", "dev"],
       "port": 5173
+    },
+    {
+      "name": "marketplace-backend",
+      "runtimeExecutable": "C:\\Users\\rghosh\\WMS App Builder\\marketplace\\backend\\mvnw.cmd",
+      "runtimeArgs": ["-f", "C:\\Users\\rghosh\\WMS App Builder\\marketplace\\backend\\pom.xml", "spring-boot:run"],
+      "port": 8070
+    },
+    {
+      "name": "marketplace-frontend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "C:\\Users\\rghosh\\WMS App Builder\\marketplace\\frontend", "run", "dev"],
+      "port": 5174
     }
   ]
 }

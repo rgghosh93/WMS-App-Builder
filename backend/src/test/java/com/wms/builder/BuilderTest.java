@@ -67,6 +67,8 @@ class BuilderTest {
         }
     }
 
+    private static final String MARKETPLACE_KEY = "a-marketplace-key-for-tests";
+
     @DynamicPropertySource
     static void repository(DynamicPropertyRegistry registry) throws Exception {
         Files.createDirectories(SOURCE.resolve("docs"));
@@ -86,6 +88,7 @@ class BuilderTest {
         git(SOURCE, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "start");
         git(SOURCE, "branch", "builder");
         registry.add("wms.builder.source", SOURCE::toString);
+        registry.add("wms.marketplace.key", () -> MARKETPLACE_KEY);
         registry.add("wms.builder.workdir", () -> HOME.resolve("work").toString());
     }
 
@@ -254,6 +257,15 @@ class BuilderTest {
         assertThat(summary.at("/by").asString()).isEqualTo("TEST");
         assertThat(summary.at("/summary/overview").asString()).isEqualTo("The docs now greet people with good morning.");
         assertThat(summary.at("/summary/test/0/expect").asString()).isEqualTo("It says good morning.");
+
+        // The marketplace reads it with its key, and nobody signed in.
+        mvc.perform(get(MarketplaceFeed.PATH + "/changes").header("Authorization", "Bearer not-the-key"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get(MarketplaceFeed.PATH + "/changes").header("Authorization", "Bearer " + MARKETPLACE_KEY))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.builder").value(true))
+                .andExpect(jsonPath("$.changes[?(@.id == '" + id + "')].status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.changes[?(@.id == '" + id + "')].summary.summary.overview")
+                        .value("The docs now greet people with good morning."));
 
         // It is written from what was asked and reported, never from the code.
         Llm.Request sent = llm.requests.getFirst();

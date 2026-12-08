@@ -49,12 +49,32 @@ jobs:
       # postgres runs the same tests against a real PostgreSQL 17 (see PostgresForTests).
       - run: sh mvnw -B test -Dwms.test.postgres=${{ matrix.database == 'postgres' }}
 
+  marketplace:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: marketplace/frontend/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - working-directory: marketplace/frontend
+        run: npm ci --no-audit --no-fund && npx tsc --noEmit -p . && npx vitest run && npm run build
+      - working-directory: marketplace/backend
+        run: sh mvnw -B test
+
   image:
     runs-on: ubuntu-latest
-    needs: [frontend, backend]
+    needs: [frontend, backend, marketplace]
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t wms .
       - run: docker build -f Dockerfile.builder -t wms-builder .
+      - run: docker build -f Dockerfile.marketplace -t wms-marketplace .
       # The builder image has what the agent needs to work on the code.
       - run: docker run --rm --entrypoint sh wms-builder -c "git --version && node --version && npm --version && javac -version"

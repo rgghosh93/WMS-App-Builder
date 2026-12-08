@@ -96,11 +96,29 @@ The agent's checks build and test the WMS beside the running server. On the Stan
 the memory and each build or test process a quarter; if wms-builder runs out of memory while the agent runs the checks,
 move it to the Pro plan (4 GB) by changing its `plan:` in `render.yaml`.
 
+## The marketplace (wms-marketplace)
+
+A site of its own, apart from any WMS, where R&D signs in and sees the change requests of every customer environment and
+their final summaries. It runs `main` once CI passes, with a small PostgreSQL of its own. It only reads from the
+environments: each one serves its change requests at `/api/marketplace/changes` to whoever has its `WMS_MARKETPLACE_KEY`,
+and serves nothing without one.
+
+### Setting it up
+
+1. Sync the Blueprint: it creates `wms-marketplace` and `wms-marketplace-db`, and gives wms-builder a `WMS_MARKETPLACE_KEY`.
+2. Open wms-marketplace, and make the first administrator with `MARKETPLACE_SETUP_KEY` from its Environment tab.
+3. Choose **Add environment**: the customer, a name, the environment's address (`https://wms-builder.onrender.com`) and
+   its `WMS_MARKETPLACE_KEY` from wms-builder's Environment tab. It is read straight away, and every 15 minutes after.
+4. Add the rest of R&D under **Administrators**.
+
+For another customer environment, set a `WMS_MARKETPLACE_KEY` of at least 20 characters on it and add it the same way.
+
 ## Costs
 
 With the plans in `render.yaml`: two Standard web services (2 GB memory each, $25 a month each), a 10 GB disk for wms-builder (about $2.50 a month), a Basic 1 GB database
 for base and a Basic 256 MB one for builder (about $20 and $6 a month), plus storage at about $0.30 per GB a month and
-the workspace plan. Change `plan:` in `render.yaml` to resize. Check render.com/pricing for current prices.
+the workspace plan. The marketplace adds a Starter web service (about $7 a month) and a Basic 256 MB database (about $6
+a month). Change `plan:` in `render.yaml` to resize. Check render.com/pricing for current prices.
 
 ## Settings
 
@@ -119,7 +137,11 @@ the workspace plan. Change `plan:` in `render.yaml` to resize. Check render.com/
 | `ANTHROPIC_API_KEY` | builder | The Claude API key. Secret. |
 | `WMS_BUILDER_GITHUB_TOKEN` | builder | A token that can read and write the repository's contents. Secret. |
 | `WMS_TIME_ZONE` | both | The warehouse's time zone, like `America/New_York`: when its days begin for the dashboards. Render's servers run on UTC, so set it. |
+| `WMS_MARKETPLACE_KEY` | builder | Generated. The marketplace reads this environment's change requests with it; at least 20 characters. Without one, nothing can be read. |
 | `PORT` | both | Set by Render. |
+| `MARKETPLACE_DB_HOST`, `MARKETPLACE_DB_PORT`, `MARKETPLACE_DB_NAME`, `MARKETPLACE_DB_USER`, `MARKETPLACE_DB_PASSWORD` | marketplace | From its database. `MARKETPLACE_DB_URL` can be given instead of the parts. |
+| `MARKETPLACE_SETUP_KEY` | marketplace | Generated. Lets the first administrator be made from a browser; at least 20 characters. |
+| `MARKETPLACE_SYNC_MINUTES` | marketplace | How often every environment is read again (15 unless set). |
 
 ## Running the image yourself
 

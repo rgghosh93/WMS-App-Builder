@@ -1,7 +1,10 @@
-# Render Blueprint: two copies of the WMS, each with its own PostgreSQL.
-#   wms-base     runs the main branch: the base WMS as shipped.
-#   wms-builder  runs the builder branch: where the App Builder's changes go. It has the demo warehouse, and the App Builder
-#                is switched on there, and only there.
+# Render Blueprint: two copies of the WMS, each with its own PostgreSQL, and the marketplace.
+#   wms-base         runs the main branch: the base WMS as shipped.
+#   wms-builder      runs the builder branch: where the App Builder's changes go. It has the demo warehouse, and the App
+#                    Builder is switched on there, and only there.
+#   wms-marketplace  runs the main branch: a site of its own where R&D sees every customer environment's change requests
+#                    and their final summaries. It reads them from each environment with that environment's
+#                    WMS_MARKETPLACE_KEY.
 # Create it in Render with New > Blueprint, choosing this repository. See DEPLOY.md.
 
 databases:
@@ -19,6 +22,14 @@ databases:
     region: virginia
     databaseName: wms
     user: wms
+    postgresMajorVersion: "17"
+    ipAllowList: []
+
+  - name: wms-marketplace-db
+    plan: basic-256mb
+    region: virginia
+    databaseName: marketplace
+    user: marketplace
     postgresMajorVersion: "17"
     ipAllowList: []
 
@@ -121,6 +132,10 @@ services:
       # Signs the links to previews; wms-preview checks them with the same secret.
       - key: WMS_PREVIEW_GATEWAY_SECRET
         generateValue: true
+      # The marketplace reads this environment's change requests with this key. Copy it from the Environment tab into
+      # the marketplace when adding this environment there.
+      - key: WMS_MARKETPLACE_KEY
+        generateValue: true
 
   # Opens previews of App Builder changes. A preview runs inside wms-builder on a port people can't reach; this passes
   # everything on to it over Render's private network. It has a web address of its own, so a preview's screens, which run
@@ -147,3 +162,36 @@ services:
         value: 8090-8090
       - key: WMS_PREVIEW_GATEWAY_SECRET
         fromService: { type: web, name: wms-builder, envVarKey: WMS_PREVIEW_GATEWAY_SECRET }
+
+  # The marketplace: R&D signs in with accounts of its own and sees every customer environment's change requests and
+  # their final summaries. It only reads from the environments. It runs main, once the tests have passed.
+  - type: web
+    name: wms-marketplace
+    runtime: docker
+    plan: starter
+    region: virginia
+    branch: main
+    dockerfilePath: ./Dockerfile.marketplace
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - marketplace/**
+        - Dockerfile.marketplace
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: postgres,cloud
+      - key: MARKETPLACE_DB_HOST
+        fromDatabase: { name: wms-marketplace-db, property: host }
+      - key: MARKETPLACE_DB_PORT
+        fromDatabase: { name: wms-marketplace-db, property: port }
+      - key: MARKETPLACE_DB_NAME
+        fromDatabase: { name: wms-marketplace-db, property: database }
+      - key: MARKETPLACE_DB_USER
+        fromDatabase: { name: wms-marketplace-db, property: user }
+      - key: MARKETPLACE_DB_PASSWORD
+        fromDatabase: { name: wms-marketplace-db, property: password }
+      # Needed once, to make the first administrator. Read it in the service's Environment tab.
+      - key: MARKETPLACE_SETUP_KEY
+        generateValue: true
