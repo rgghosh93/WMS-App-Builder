@@ -1,0 +1,30 @@
+# The marketplace as one image: its React app is built, then packed into its Spring Boot server, which serves both.
+# A site of its own, apart from any WMS: R&D sees every customer environment's change requests there. See marketplace/.
+# Build: docker build -f Dockerfile.marketplace -t wms-marketplace .
+
+# ---------- The frontend ----------
+FROM node:22.12.0-alpine AS frontend
+WORKDIR /app/frontend
+COPY marketplace/frontend/package.json marketplace/frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY marketplace/frontend/ ./
+RUN npm run build
+
+# ---------- The backend, with the frontend inside ----------
+FROM maven:3.9.9-eclipse-temurin-21 AS backend
+WORKDIR /app/backend
+COPY marketplace/backend/pom.xml ./
+RUN mvn -B -q dependency:go-offline
+COPY marketplace/backend/src ./src
+COPY --from=frontend /app/frontend/dist ./src/main/resources/static
+RUN mvn -B -q -DskipTests package && cp target/wms-marketplace-*.jar /app/marketplace.jar
+
+# ---------- What runs ----------
+FROM eclipse-temurin:21-jre
+RUN groupadd --system marketplace && useradd --system --gid marketplace --home-dir /app marketplace
+WORKDIR /app
+COPY --from=backend /app/marketplace.jar ./marketplace.jar
+USER marketplace
+EXPOSE 8070
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+ENTRYPOINT ["java", "-jar", "/app/marketplace.jar"]

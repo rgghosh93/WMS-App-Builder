@@ -21,3 +21,10 @@ backend/src/main/resources/static/
 
 # Settings for this machine only, such as the App Builder's API key.
 backend/local.properties
+
+# Marketplace
+marketplace/backend/target/
+marketplace/backend/data/
+marketplace/backend/src/main/resources/static/
+marketplace/frontend/node_modules/
+marketplace/frontend/dist/

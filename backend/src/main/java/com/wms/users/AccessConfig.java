@@ -46,7 +46,9 @@ public class AccessConfig implements WebMvcConfigurer {
         registry.addInterceptor(new Desktop()).addPathPatterns("/api/**")
                 .excludePathPatterns("/api/rf/**", "/api/session", "/api/session/**", "/api/health",
                         // Previews reach the App Builder with their key, which is checked there; no one signs in.
-                        com.wms.builder.PreviewLinkController.PATH, com.wms.builder.PreviewLinkController.PATH + "/**");
+                        com.wms.builder.PreviewLinkController.PATH, com.wms.builder.PreviewLinkController.PATH + "/**",
+                        // The marketplace reads with its key, which is checked there; no one signs in.
+                        com.wms.builder.MarketplaceFeed.PATH + "/**");
     }
 
     /** Browsers say when another site made them send a request; nothing is changed for those. */
