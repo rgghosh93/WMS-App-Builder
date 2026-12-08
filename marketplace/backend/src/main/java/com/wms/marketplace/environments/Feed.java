@@ -12,8 +12,15 @@ import java.util.UUID;
  */
 record Feed(boolean builder, List<Change> changes) {
 
+    /**
+     * @param plan  the approved plan's business part: summary, requirements, and where it changes the WMS
+     * @param usage the tokens each model used building it
+     */
     record Change(UUID id, String number, String title, String status, String requestedBy, Instant createdAt, Instant updatedAt,
-                  Instant acceptedAt, String acceptedBy, Summary summary) {
+                  Instant acceptedAt, String acceptedBy, Summary summary, Map<String, Object> plan, List<Usage> usage) {
+    }
+
+    record Usage(String model, long inputTokens, long outputTokens) {
     }
 
     /** The change request's final summary: WRITING, READY or FAILED, and the summary last written, if one was. */

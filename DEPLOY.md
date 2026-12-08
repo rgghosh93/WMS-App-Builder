@@ -110,6 +110,9 @@ and serves nothing without one.
 3. Choose **Add environment**: the customer, a name, the environment's address (`https://wms-builder.onrender.com`) and
    its `WMS_MARKETPLACE_KEY` from wms-builder's Environment tab. It is read straight away, and every 15 minutes after.
 4. Add the rest of R&D under **Administrators**.
+5. Set `ANTHROPIC_API_KEY` on wms-marketplace. Claude groups the accepted change requests of every environment into
+   features on the **Features** dashboard: by the problem they solve, in each area of the WMS. New ones are grouped each
+   time an environment is read: one Claude call per change request.
 
 For another customer environment, set a `WMS_MARKETPLACE_KEY` of at least 20 characters on it and add it the same way.
 
@@ -141,6 +144,8 @@ a month). Change `plan:` in `render.yaml` to resize. Check render.com/pricing fo
 | `PORT` | both | Set by Render. |
 | `MARKETPLACE_DB_HOST`, `MARKETPLACE_DB_PORT`, `MARKETPLACE_DB_NAME`, `MARKETPLACE_DB_USER`, `MARKETPLACE_DB_PASSWORD` | marketplace | From its database. `MARKETPLACE_DB_URL` can be given instead of the parts. |
 | `MARKETPLACE_SETUP_KEY` | marketplace | Generated. Lets the first administrator be made from a browser; at least 20 characters. |
+| `ANTHROPIC_API_KEY` | marketplace | The Claude API key it groups change requests into features with. Secret. Without it, the Features dashboard stays empty. |
+| `MARKETPLACE_GROUPING_MODEL` | marketplace | The model that groups them (`claude-opus-5-5` unless set). |
 | `MARKETPLACE_SYNC_MINUTES` | marketplace | How often every environment is read again (15 unless set). |
 
 ## Running the image yourself

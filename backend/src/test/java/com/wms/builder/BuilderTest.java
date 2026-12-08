@@ -265,7 +265,13 @@ class BuilderTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.builder").value(true))
                 .andExpect(jsonPath("$.changes[?(@.id == '" + id + "')].status").value("ACCEPTED"))
                 .andExpect(jsonPath("$.changes[?(@.id == '" + id + "')].summary.summary.overview")
-                        .value("The docs now greet people with good morning."));
+                        .value("The docs now greet people with good morning."))
+                // The plan as the business saw it, never how it was built; and what it took to build.
+                .andExpect(jsonPath("$.changes[?(@.id == '" + id + "')].plan.summary").value("Change the docs so they read better."))
+                .andExpect(jsonPath("$.changes[?(@.id == '" + id + "')].plan.requirements[0].requirement").value("The docs say it more kindly"))
+                .andExpect(jsonPath("$.changes[?(@.id == '" + id + "')].plan.technical_notes").isEmpty())
+                .andExpect(jsonPath("$.changes[?(@.id == '" + id + "')].usage[0].model").value("scripted"))
+                .andExpect(jsonPath("$.changes[?(@.id == '" + id + "')].usage[0].inputTokens").value(300));
 
         // It is written from what was asked and reported, never from the code.
         Llm.Request sent = llm.requests.getFirst();

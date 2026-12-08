@@ -42,6 +42,13 @@
             <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
 
+        <!-- Claude, which groups change requests into features. Only its grouper uses it (ClaudeGrouper). -->
+        <dependency>
+            <groupId>com.anthropic</groupId>
+            <artifactId>anthropic-java</artifactId>
+            <version>3.11.0</version>
+        </dependency>
+
         <!-- Local dev and tests (PostgreSQL mode). In the cloud it uses PostgreSQL. -->
         <dependency>
             <groupId>com.h2database</groupId>

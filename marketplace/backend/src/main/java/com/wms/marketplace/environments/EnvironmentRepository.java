@@ -5,7 +5,7 @@ import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 
-interface EnvironmentRepository extends JpaRepository<Environment, UUID> {
+public interface EnvironmentRepository extends JpaRepository<Environment, UUID> {
 
     List<Environment> findAllByOrderByCustomerAscNameAsc();
 

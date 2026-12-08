@@ -7,6 +7,8 @@ import { EnvironmentsPage } from './pages/EnvironmentsPage';
 import { EnvironmentPage } from './pages/EnvironmentPage';
 import { ChangePage } from './pages/ChangePage';
 import { AdminsPage } from './pages/AdminsPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { FeaturePage } from './pages/FeaturePage';
 
 /** The marketplace: R&D signs in and sees every customer environment's change requests. */
 export function App() {
@@ -60,8 +62,9 @@ export function App() {
         </span>
         <nav aria-label="Main" className="topbar__nav">
           <NavLink to="/" end>
-            Customer environments
+            Features
           </NavLink>
+          <NavLink to="/environments">Customer environments</NavLink>
           <NavLink to="/admins">Administrators</NavLink>
         </nav>
         <span className="topbar__user">
@@ -74,7 +77,9 @@ export function App() {
       </header>
       <main className="page">
         <Routes>
-          <Route path="/" element={<EnvironmentsPage />} />
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/features/:id" element={<FeaturePage />} />
+          <Route path="/environments" element={<EnvironmentsPage />} />
           <Route path="/environments/:id" element={<EnvironmentPage />} />
           <Route path="/changes/:id" element={<ChangePage />} />
           <Route path="/admins" element={<AdminsPage me={session.signedIn} />} />

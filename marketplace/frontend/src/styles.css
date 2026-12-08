@@ -544,3 +544,132 @@ input {
   margin-top: 18px;
   font-size: 13px;
 }
+
+/* ---------- Features ---------- */
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.tile {
+  display: grid;
+  gap: 2px;
+  padding: 14px 16px;
+}
+
+.tile__value {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.tile__label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tile__note {
+  font-size: 12px;
+}
+
+.area {
+  display: grid;
+  gap: 10px;
+}
+
+.area__count {
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.features {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.feature {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  transition: border-color 0.15s;
+}
+
+.feature:hover {
+  border-color: var(--accent);
+}
+
+.feature__name {
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.feature__problem {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 14px;
+}
+
+.feature__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 14px;
+}
+
+.feature__size {
+  font-size: 13px;
+}
+
+.feature__lead {
+  max-width: 780px;
+  font-size: 16px;
+}
+
+.reach {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.reach__bar {
+  display: block;
+  height: 100%;
+  min-width: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.report {
+  display: grid;
+  gap: 12px;
+}
+
+.table--plain {
+  border: none;
+  border-radius: 0;
+}
+
+.requirement__detail {
+  display: block;
+  font-size: 13px;
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sources .badge:hover {
+  text-decoration: underline;
+}
+
+.report__note {
+  font-size: 13px;
+}

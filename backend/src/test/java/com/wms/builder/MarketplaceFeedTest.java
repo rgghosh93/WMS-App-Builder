@@ -10,13 +10,13 @@ class MarketplaceFeedTest {
 
     @Test
     void withoutAKeyNothingCanBeRead() {
-        assertThatThrownBy(() -> new MarketplaceFeed(null, null, null, "").changes("Bearer anything"))
+        assertThatThrownBy(() -> new MarketplaceFeed(null, null, null, null, "").changes("Bearer anything"))
                 .isInstanceOf(ApiException.class).hasMessageContaining("it has no key");
     }
 
     @Test
     void aKeyTooShortToBeSafeIsNotUsed() {
-        assertThatThrownBy(() -> new MarketplaceFeed(null, null, null, "short").changes("Bearer short"))
+        assertThatThrownBy(() -> new MarketplaceFeed(null, null, null, null, "short").changes("Bearer short"))
                 .isInstanceOf(ApiException.class).hasMessageContaining("it has no key");
     }
 }
