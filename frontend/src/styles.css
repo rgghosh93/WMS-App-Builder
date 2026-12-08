@@ -3575,6 +3575,22 @@ a.carton__lpn {
   font-weight: 600;
 }
 
+.summary__scenarios {
+  display: grid;
+  gap: 10px;
+}
+
+.summary__scenario {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+}
+
+.summary__scenario .summary__steps {
+  margin: 4px 0 8px;
+}
+
 .summary__steps,
 .summary__out {
   margin: 0;

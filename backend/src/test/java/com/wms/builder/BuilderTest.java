@@ -75,6 +75,7 @@ class BuilderTest {
         git(SOURCE, "-c", "user.name=t", "-c", "user.email=t@t", "add", "--all");
         Files.writeString(SOURCE.resolve("docs/doors.txt"), "Door 1\n");
         Files.writeString(SOURCE.resolve("docs/accept.txt"), "Hello\n");
+        Files.writeString(SOURCE.resolve("docs/summary.txt"), "Hello\n");
         Files.writeString(SOURCE.resolve("docs/gates.txt"), "Door 1\n");
         // A server and screens, for the regression tests to run on.
         Files.createDirectories(SOURCE.resolve("backend"));
@@ -231,6 +232,57 @@ class BuilderTest {
         mvc.perform(get("/api/builder/changes/" + id)).andExpect(jsonPath("$.change.status").value("ACCEPTED"))
                 .andExpect(jsonPath("$.entries").isNotEmpty());
         assertThat(git(SOURCE, "show", "builder:docs/accept.txt")).isEqualTo("Good morning\n");
+    }
+
+    @Test
+    void anAcceptedChangeHasAFinalSummaryForTheBusiness() throws Exception {
+        String id = changed("docs/summary.txt", "Hello\n", "Good morning\n");
+        mvc.perform(post("/api/builder/changes/" + id + "/summary")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("The final summary is written once the change request is accepted"));
+        mvc.perform(post("/api/builder/changes/" + id + "/accept")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary").value(org.hamcrest.Matchers.nullValue()));
+
+        Map<String, Object> written = Map.of("overview", "The docs now greet people with good morning.",
+                "built", List.of(Map.of("area", "Docs", "what", "The greeting says good morning.")),
+                "implement", List.of("Nothing needs setting up."),
+                "test", List.of(Map.of("scenario", "The greeting", "steps", List.of("Open the docs"), "expect", "It says good morning.")));
+        llm.reset();
+        llm.uses(null, ScriptedLlm.call("s1", FinalSummaries.TOOL, written));
+        mvc.perform(post("/api/builder/changes/" + id + "/summary")).andExpect(status().isAccepted());
+        JsonNode summary = summaryDone(id);
+        assertThat(summary.at("/state").asString()).isEqualTo("READY");
+        assertThat(summary.at("/by").asString()).isEqualTo("TEST");
+        assertThat(summary.at("/summary/overview").asString()).isEqualTo("The docs now greet people with good morning.");
+        assertThat(summary.at("/summary/test/0/expect").asString()).isEqualTo("It says good morning.");
+
+        // It is written from what was asked and reported, never from the code.
+        Llm.Request sent = llm.requests.getFirst();
+        assertThat(sent.tools()).extracting(Llm.Tool::name).containsExactly(FinalSummaries.TOOL);
+        String material = ((Llm.Text) sent.messages().getFirst().blocks().getFirst()).text();
+        assertThat(material).contains("Change docs/summary.txt", "\"headline\":\"Done.\"", "accepted by TEST");
+        assertThat(material).doesNotContain("old_text", "Good morning");
+
+        // Written again, a failure keeps the summary there was.
+        llm.reset();
+        llm.says("I can't.");
+        mvc.perform(post("/api/builder/changes/" + id + "/summary")).andExpect(status().isAccepted());
+        summary = summaryDone(id);
+        assertThat(summary.at("/state").asString()).isEqualTo("FAILED");
+        assertThat(summary.at("/problem").asString()).isEqualTo("The summary couldn't be written. Try again.");
+        assertThat(summary.at("/summary/overview").asString()).isEqualTo("The docs now greet people with good morning.");
+    }
+
+    private JsonNode summaryDone(String id) throws Exception {
+        Instant until = Instant.now().plus(Duration.ofSeconds(20));
+        while (Instant.now().isBefore(until)) {
+            JsonNode summary = json(mvc.perform(get("/api/builder/changes/" + id)).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString()).get("summary");
+            if (summary != null && !summary.isNull() && !"WRITING".equals(summary.at("/state").asString())) {
+                return summary;
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("The summary was still being written after 20 seconds");
     }
 
     @Test

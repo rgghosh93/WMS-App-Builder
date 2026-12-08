@@ -74,7 +74,7 @@ public class BuilderService {
     public record Detail(Summary change, List<EntryView> entries, List<String> files, String branch, String lastProblem,
                          long inputTokens, long outputTokens, Accepted accepted, PreviewManager.View preview, Pending questions,
                          Discarded discarded, boolean developer, TestDataService.View testData,
-                         RegressionTests.View regression, Plan plan) {
+                         RegressionTests.View regression, Plan plan, FinalSummaries.View summary) {
     }
 
     /** Who closed it, when and why. */
@@ -160,7 +160,8 @@ public class BuilderService {
                 developer, preview == null ? null : testData.view(id, developer),
                 RegressionTests.view(change, head, developer, mapper),
                 new Plan(latestPlan(kept), change.getPlanCallId(), change.getPlanApprovedBy(),
-                        change.isPlanning() ? null : change.getPlanApprovedAt()));
+                        change.isPlanning() ? null : change.getPlanApprovedAt()),
+                FinalSummaries.view(change, mapper));
     }
 
     /** Most pictures in one message. */
@@ -600,6 +601,16 @@ public class BuilderService {
         return find(id);
     }
 
+    /** What the change request's checkout has changed, as "M path", "A path" or "D path"; none without a checkout. */
+    List<String> changedFiles(ChangeRequest change) {
+        try {
+            Workspace workspace = existingWorkspace(change);
+            return workspace == null ? List.of() : workspace.changedFiles();
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+    }
+
     /** The conversation so far, ready to be carried on, with the pictures people added. */
     @Transactional(readOnly = true)
     List<Llm.Message> conversation(UUID id) {
@@ -709,6 +720,7 @@ public class BuilderService {
     void restarted() {
         changes.stopAllWork("The server restarted while the agent was working. Send a message to let it carry on.", Instant.now());
         changes.stopAllTests(Instant.now());
+        changes.stopAllSummaries("The server restarted while the summary was being written. Write it again.");
     }
 
     /** Marks regression tests as running on {@code commit}; false if they are running already. */

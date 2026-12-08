@@ -93,4 +93,28 @@ interface ChangeRequestRepository extends JpaRepository<ChangeRequest, UUID> {
     @Query("update ChangeRequest c set c.status = :status, c.discardedAt = null, c.discardedBy = null, c.discardReason = null, "
             + "c.updatedAt = :now where c.id = :id and c.status = com.wms.builder.ChangeRequest.Status.DISCARDED")
     int reopen(@Param("id") UUID id, @Param("status") ChangeRequest.Status status, @Param("now") Instant now);
+
+    /** Starts writing the final summary, unless it is being written already. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update ChangeRequest c set c.summaryState = com.wms.builder.ChangeRequest.SummaryState.WRITING, c.summaryBy = :by, "
+            + "c.summaryProblem = null where c.id = :id "
+            + "and (c.summaryState is null or c.summaryState <> com.wms.builder.ChangeRequest.SummaryState.WRITING)")
+    int summaryStarted(@Param("id") UUID id, @Param("by") String by);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update ChangeRequest c set c.summaryState = com.wms.builder.ChangeRequest.SummaryState.READY, c.summary = :summary, "
+            + "c.summaryAt = :now, c.summaryProblem = null where c.id = :id")
+    int summaryWritten(@Param("id") UUID id, @Param("summary") String summary, @Param("now") Instant now);
+
+    /** It couldn't be written; an earlier summary, if there is one, stays. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update ChangeRequest c set c.summaryState = com.wms.builder.ChangeRequest.SummaryState.FAILED, "
+            + "c.summaryProblem = :problem where c.id = :id")
+    int summaryFailed(@Param("id") UUID id, @Param("problem") String problem);
+
+    /** After a restart, nothing is being written any more. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update ChangeRequest c set c.summaryState = com.wms.builder.ChangeRequest.SummaryState.FAILED, "
+            + "c.summaryProblem = :problem where c.summaryState = com.wms.builder.ChangeRequest.SummaryState.WRITING")
+    int stopAllSummaries(@Param("problem") String problem);
 }

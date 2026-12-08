@@ -46,6 +46,9 @@ public class ChangeRequest {
     }
 
     /** Where the regression tests are, once someone has asked for them. */
+    /** Where the final summary of an accepted change request is. */
+    public enum SummaryState { WRITING, READY, FAILED }
+
     public enum TestsState {
         RUNNING,
         PASSED,
@@ -153,6 +156,26 @@ public class ChangeRequest {
     @Column(name = "plan_approved_at")
     private Instant planApprovedAt;
 
+    /** The final summary, once someone asks for it. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "summary_state", length = 20)
+    private SummaryState summaryState;
+
+    /** The summary as JSON; an earlier one stays while a new one is written. */
+    @Column(name = "summary")
+    private String summary;
+
+    /** Who asked for it to be written. */
+    @Column(name = "summary_by", length = 40)
+    private String summaryBy;
+
+    /** When it was last written. */
+    @Column(name = "summary_at")
+    private Instant summaryAt;
+
+    @Column(name = "summary_problem", length = 500)
+    private String summaryProblem;
+
     protected ChangeRequest() {
         // for JPA
     }
@@ -198,6 +221,11 @@ public class ChangeRequest {
     public String getPlanCallId() { return planCallId; }
     public String getPlanApprovedBy() { return planApprovedBy; }
     public Instant getPlanApprovedAt() { return planApprovedAt; }
+    public SummaryState getSummaryState() { return summaryState; }
+    public String getSummary() { return summary; }
+    public String getSummaryBy() { return summaryBy; }
+    public Instant getSummaryAt() { return summaryAt; }
+    public String getSummaryProblem() { return summaryProblem; }
 
     /** The agent is still working out the plan; it can look at the WMS but not change it. */
     public boolean isPlanning() { return planApprovedAt == null; }
