@@ -202,6 +202,28 @@ export interface ChangeDetail {
   /** The regression tests, once someone has asked for them. */
   regression: Regression | null;
   plan: PlanStatus;
+  /** The final summary of an accepted change request, once someone asks for it. */
+  summary: FinalSummaryStatus | null;
+}
+
+/** The final summary: what was built, how to put it to use and how to test it, in business terms. */
+export interface FinalSummary {
+  overview: string;
+  built: { area: string; what: string }[];
+  implement: string[];
+  test: { scenario: string; steps: string[]; expect: string }[];
+  notes?: string[];
+}
+
+export interface FinalSummaryStatus {
+  state: 'WRITING' | 'READY' | 'FAILED';
+  /** The summary last written; it stays while a new one is written, and if writing it again fails. */
+  summary: Partial<FinalSummary> | null;
+  /** Who asked for it to be written. */
+  by: string | null;
+  at: string | null;
+  /** Why it couldn't be written, the last time it was tried. */
+  problem: string | null;
 }
 
 /** Something a change request you asked for needs from you. */
@@ -275,6 +297,11 @@ export function reopenChange(id: string): Promise<ChangeDetail> {
 /** Runs every server and screen test on the change, in the background; whoever asked for it is told when they finish. */
 export function startRegression(id: string): Promise<ChangeDetail> {
   return request(`/api/builder/changes/${id}/regression`, { method: 'POST' });
+}
+
+/** Writes the final summary of an accepted change request, or writes it again, in the background. */
+export function writeSummary(id: string): Promise<ChangeDetail> {
+  return request(`/api/builder/changes/${id}/summary`, { method: 'POST' });
 }
 
 export function acceptChange(id: string): Promise<ChangeDetail> {

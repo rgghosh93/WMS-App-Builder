@@ -34,11 +34,13 @@ public class BuilderController {
     private final BuilderService service;
     private final BuilderRunner runner;
     private final RegressionTests regression;
+    private final FinalSummaries summaries;
 
-    public BuilderController(BuilderService service, BuilderRunner runner, RegressionTests regression) {
+    public BuilderController(BuilderService service, BuilderRunner runner, RegressionTests regression, FinalSummaries summaries) {
         this.service = service;
         this.runner = runner;
         this.regression = regression;
+        this.summaries = summaries;
     }
 
     /** What someone says to the agent. */
@@ -89,6 +91,13 @@ public class BuilderController {
     @PostMapping("/changes/{id}/regression")
     public ResponseEntity<BuilderService.Detail> regression(@PathVariable UUID id, @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
         regression.start(id, user.userCode());
+        return ResponseEntity.accepted().body(service.detail(id, developer(user)));
+    }
+
+    /** Writes the final summary of an accepted change request, or writes it again, in the background. */
+    @PostMapping("/changes/{id}/summary")
+    public ResponseEntity<BuilderService.Detail> summary(@PathVariable UUID id, @RequestAttribute(DesktopUser.ATTRIBUTE) DesktopUser user) {
+        summaries.start(id, user.userCode());
         return ResponseEntity.accepted().body(service.detail(id, developer(user)));
     }
 

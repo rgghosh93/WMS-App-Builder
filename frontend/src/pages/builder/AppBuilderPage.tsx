@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Archive, CheckCircle2, Database, ExternalLink, FlaskConical, FileText, Hammer, ImagePlus, MessageCircleQuestion, Paperclip, Play, Plus, RotateCcw, Send, ShieldAlert, Square, X } from 'lucide-react';
+import { Archive, CheckCircle2, ClipboardCheck, Database, ExternalLink, FlaskConical, FileText, Hammer, ImagePlus, MessageCircleQuestion, Paperclip, Play, Plus, RotateCcw, Send, ShieldAlert, Square, X } from 'lucide-react';
 import {
   acceptChange,
   answerQuestions,
@@ -27,6 +27,7 @@ import {
   type Entry,
   type Picture,
   type Attachment,
+  writeSummary,
 } from '../../api/builder';
 import { attach, PICTURE_TYPES, PICTURES_AT_A_TIME, type Attached } from './pictures';
 import { DOCUMENT_TYPES, DOCUMENTS_AT_A_TIME, openDocument, sizeOf, type Opened } from './documents';
@@ -36,6 +37,7 @@ import { BUILDER_SEEN } from './NotificationBell';
 import { RichText } from './RichText';
 import { readReport, SummaryCard } from './ChangeSummary';
 import { PlanCard, readPlan, type PlanState } from './PlanCard';
+import { FinalSummaryPage } from './FinalSummary';
 
 const DEV_MODE = 'wms.builder.developerMode';
 
@@ -213,6 +215,7 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
   const [developerMode, setDeveloperMode] = useDeveloperMode();
   /** The questions the person closed the form for; it opens by itself only for new ones. */
   const [setAside, setSetAside] = useState<string | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
@@ -239,7 +242,9 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
   const working = detail?.change.working ?? false;
   const accepted = detail?.change.status === 'ACCEPTED';
   const previewStarting =
-    detail?.preview?.state === 'STARTING' || detail?.regression?.state === 'RUNNING';
+    detail?.preview?.state === 'STARTING' ||
+    detail?.regression?.state === 'RUNNING' ||
+    detail?.summary?.state === 'WRITING';
   useEffect(() => {
     if (!working && !previewStarting) return;
     const handle = setInterval(() => load(), POLL_MS);
@@ -330,9 +335,22 @@ function Conversation({ id, status, onChanged }: { id: string; status: BuilderSt
             onAccept={() => act(() => acceptChange(id), onChanged)}
             onRegression={() => act(() => startRegression(id))}
             onDiscard={(reason) => act(() => discardChange(id, reason), onChanged)}
+            onSummary={() => {
+              setSummaryOpen(true);
+              if (!detail.summary) act(() => writeSummary(id));
+            }}
           />
         )}
       </header>
+      {summaryOpen && (
+        <FinalSummaryPage
+          status={detail.summary}
+          title={detail.change.title}
+          number={detail.change.number}
+          onWrite={() => act(() => writeSummary(id))}
+          onClose={() => setSummaryOpen(false)}
+        />
+      )}
 
       {detail.discarded && (
         <p className="notice-info builder__closed" role="status">
@@ -559,6 +577,7 @@ function ChangeActions({
   onAccept,
   onRegression,
   onDiscard,
+  onSummary,
 }: {
   detail: ChangeDetail;
   status: BuilderStatus | null;
@@ -566,6 +585,8 @@ function ChangeActions({
   onAccept: () => Promise<void>;
   onRegression: () => Promise<void>;
   onDiscard: (reason: string | null) => Promise<void>;
+  /** Opens the final summary of an accepted change request, writing it first if there is none. */
+  onSummary: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [accepting, setAccepting] = useState(false);
@@ -580,16 +601,22 @@ function ChangeActions({
   const testing = tests?.state === 'RUNNING';
   const testsCount = tests?.upToDate && (tests.state === 'PASSED' || tests.state === 'FAILED') ? tests.state : null;
 
-  // Accepted is done: it can still be previewed, but nothing more is changed, tested or accepted.
+  // Accepted is done: it has its final summary and can still be previewed, but nothing more is changed, tested or accepted.
   if (detail.change.status === 'ACCEPTED') {
-    return status?.previews && !detail.preview && !nothing ? (
+    return (
       <div className="button-row">
-        <button type="button" className="button" onClick={onPreview} disabled={busy}>
-          <Play size={16} aria-hidden="true" />
-          Preview
+        <button type="button" className="button button--primary" onClick={onSummary}>
+          <ClipboardCheck size={16} aria-hidden="true" />
+          Change request summary
         </button>
+        {status?.previews && !detail.preview && !nothing && (
+          <button type="button" className="button" onClick={onPreview} disabled={busy}>
+            <Play size={16} aria-hidden="true" />
+            Preview
+          </button>
+        )}
       </div>
-    ) : null;
+    );
   }
 
   if (discarding) {

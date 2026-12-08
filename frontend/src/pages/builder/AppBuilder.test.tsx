@@ -58,9 +58,20 @@ function detail(working: boolean, extra: Partial<ChangeDetail> = {}): ChangeDeta
     testData: null,
     regression: null,
     plan: { latest: 'p0', approvedId: 'p0', approvedBy: 'BOSS', approvedAt: '2026-11-23T10:02:00Z' },
+    summary: null,
     ...extra,
   };
 }
+
+const ACCEPTED = { at: '2026-11-23T11:00:00Z', by: 'BOSS', into: 'builder', upToDate: true };
+
+const WRITTEN = {
+  overview: 'Receivers now record the temperature of chilled items as they receive them.',
+  built: [{ area: 'Handheld Receiving', what: 'Receiving asks for the temperature of chilled items.' }],
+  implement: ['Give receivers the new temperature field training.'],
+  test: [{ scenario: 'Receive a chilled item on a handheld', steps: ['Start receiving an ASN with a chilled item'], expect: 'The handheld asks for the temperature.' }],
+  notes: ["It doesn't apply to frozen items."],
+};
 
 let sent: { method: string; path: string; body: Record<string, unknown> | null }[];
 let current: ChangeDetail;
@@ -127,6 +138,12 @@ beforeEach(() => {
       if (path.endsWith('/plan/approve')) {
         current = detail(true, { change: { ...SUMMARY, working: true, planning: false } });
         return json(current, 202);
+      }
+      if (path.endsWith('/summary')) {
+        // It is written in the background: the page polls until it is there.
+        const accepted = { change: { ...SUMMARY, status: 'ACCEPTED' as const }, accepted: ACCEPTED };
+        current = detail(false, { ...accepted, summary: { state: 'READY', summary: WRITTEN, by: 'BOSS', at: '2026-11-23T12:00:00Z', problem: null } });
+        return json(detail(false, { ...accepted, summary: { state: 'WRITING', summary: null, by: 'BOSS', at: null, problem: null } }), 202);
       }
       if (path.endsWith('/accept')) {
         current = detail(false, { change: { ...SUMMARY, status: 'ACCEPTED' }, accepted: { at: '2026-11-23T11:00:00Z', by: 'BOSS', into: 'builder', upToDate: true } });
@@ -431,6 +448,33 @@ describe('App Builder', () => {
     expect(screen.queryByLabelText('Reply to the agent')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
+  });
+
+  it('writes the final summary of an accepted change request when asked, in business terms', async () => {
+    const user = userEvent.setup();
+    current = detail(false, { change: { ...SUMMARY, status: 'ACCEPTED' }, accepted: ACCEPTED });
+    show('/builder/c1');
+    await user.click(await screen.findByRole('button', { name: 'Change request summary' }));
+    expect(sent[0]).toEqual({ method: 'POST', path: '/api/builder/changes/c1/summary', body: null });
+    const page = screen.getByRole('dialog', { name: SUMMARY.title });
+    expect(page).toHaveTextContent('CR-000001 · Change request summary');
+    expect(await within(page).findByText(/Writing the summary/)).toBeInTheDocument();
+    expect(await within(page).findByText(WRITTEN.overview, {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(within(page).getByRole('heading', { name: 'What was built' })).toBeInTheDocument();
+    expect(within(page).getByText('Receiving asks for the temperature of chilled items.')).toBeInTheDocument();
+    expect(within(page).getByRole('heading', { name: 'How to put it to use' })).toBeInTheDocument();
+    expect(within(page).getByText('Give receivers the new temperature field training.')).toBeInTheDocument();
+    expect(within(page).getByRole('heading', { name: 'How to test it' })).toBeInTheDocument();
+    expect(within(page).getByText('Receive a chilled item on a handheld')).toBeInTheDocument();
+    expect(within(page).getByText(/The handheld asks for the temperature/)).toBeInTheDocument();
+    expect(within(page).getByText("It doesn't apply to frozen items.")).toBeInTheDocument();
+
+    // Opened again, it is there: it isn't written again unless asked.
+    await user.click(within(page).getAllByRole('button', { name: 'Close' })[0]);
+    await user.click(screen.getByRole('button', { name: 'Change request summary' }));
+    expect(sent).toHaveLength(1);
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Write it again' }));
+    expect(sent[1]).toEqual({ method: 'POST', path: '/api/builder/changes/c1/summary', body: null });
   });
 
   it('runs the regression tests in the background when asked at accept, and waits for them', async () => {
