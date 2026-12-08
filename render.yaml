@@ -195,3 +195,6 @@ services:
       # Needed once, to make the first administrator. Read it in the service's Environment tab.
       - key: MARKETPLACE_SETUP_KEY
         generateValue: true
+      # Asked for when the Blueprint is synced: the Claude API key it groups change requests into features with.
+      - key: ANTHROPIC_API_KEY
+        sync: false

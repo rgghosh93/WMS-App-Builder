@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from './App';
-import type { ChangeDetail, ChangeLine, Environment, Session } from './api';
+import type { ChangeDetail, ChangeLine, Dashboard, Environment, FeatureReport, Session } from './api';
 
 const ME = { id: 'a1', userId: 'RND1', name: 'Riley R&D' };
 
@@ -71,6 +71,76 @@ const DETAIL: ChangeDetail = {
   },
 };
 
+const DASHBOARD: Dashboard = {
+  grouping: { available: true, running: false, waiting: 0, problem: null },
+  totals: { features: 2, changeRequests: 3, environments: 2, customers: 2, cost: 3.6 },
+  areas: [
+    {
+      area: 'Receiving',
+      features: [
+        {
+          id: 'f1',
+          area: 'Receiving',
+          name: 'Temperatures of chilled goods at receiving',
+          problem: 'Chilled goods must be checked when they arrive.',
+          environments: 2,
+          customers: 2,
+          changeRequests: 2,
+          averageCost: 1.5,
+          averageTokens: 315_000,
+          lastAccepted: '2026-12-07T10:00:00Z',
+        },
+      ],
+    },
+    {
+      area: 'Picking',
+      features: [
+        {
+          id: 'f2',
+          area: 'Picking',
+          name: 'Short picks with a reason',
+          problem: 'Pickers need to say why they picked short.',
+          environments: 1,
+          customers: 1,
+          changeRequests: 1,
+          averageCost: 0.6,
+          averageTokens: 110_000,
+          lastAccepted: '2026-12-07T10:00:00Z',
+        },
+      ],
+    },
+  ],
+};
+
+const FEATURE: FeatureReport = {
+  id: 'f1',
+  area: 'Receiving',
+  name: 'Temperatures of chilled goods at receiving',
+  problem: 'Chilled goods must be checked when they arrive.',
+  environments: 2,
+  customers: 2,
+  changeRequests: [
+    { id: 'c1', number: 'CR-000001', title: 'Record temperatures when receiving', environmentId: 'e1', customer: 'Acme Foods', environment: 'Builder', createdAt: '2026-12-05T10:00:00Z', acceptedAt: '2026-12-07T10:00:00Z', acceptedBy: 'BOSS', inputTokens: 400_000, outputTokens: 20_000, cost: 2, hasSummary: true },
+    { id: 'c9', number: 'CR-000004', title: 'Capture cold-chain temperatures', environmentId: 'e2', customer: 'Bolt Logistics', environment: 'Production', createdAt: '2026-12-03T10:00:00Z', acceptedAt: '2026-12-07T10:00:00Z', acceptedBy: 'KIM', inputTokens: 200_000, outputTokens: 10_000, cost: 1, hasSummary: false },
+  ],
+  requirements: [
+    {
+      requirement: 'Receiving asks for the temperature of chilled items',
+      detail: 'Only for items marked chilled',
+      from: [
+        { changeId: 'c1', number: 'CR-000001', customer: 'Acme Foods', environment: 'Builder' },
+        { changeId: 'c9', number: 'CR-000004', customer: 'Bolt Logistics', environment: 'Production' },
+      ],
+    },
+    { requirement: 'A temperature out of range stops the receipt', detail: null, from: [{ changeId: 'c1', number: 'CR-000001', customer: 'Acme Foods', environment: 'Builder' }] },
+  ],
+  parts: [{ area: 'Handheld Receiving', what: 'Asks for the temperature.', number: 'CR-000001' }],
+  size: { averageInputTokens: 300_000, averageOutputTokens: 15_000, averageCost: 1.5, totalCost: 3, smallestCost: 1, largestCost: 2, costKnownFor: 2, averageDaysToAccept: 3 },
+  firstAccepted: '2026-12-07T10:00:00Z',
+  lastAccepted: '2026-12-07T10:00:00Z',
+};
+
+let dashboard: Dashboard;
 let session: Session;
 let sent: { method: string; path: string; body: unknown }[];
 
@@ -84,6 +154,7 @@ function show(path = '/') {
 
 beforeEach(() => {
   session = { signedIn: ME, setupNeeded: false, setupKeyNeeded: false };
+  dashboard = DASHBOARD;
   sent = [];
   vi.stubGlobal(
     'fetch',
@@ -110,6 +181,12 @@ beforeEach(() => {
       if (path === '/api/environments/e1/changes') return json(LINES);
       if (path === '/api/environments/e1/sync') return json(ACME);
       if (path === '/api/changes/c1') return json(DETAIL);
+      if (path === '/api/dashboard') return json(dashboard);
+      if (path === '/api/features/f1') return json(FEATURE);
+      if (path === '/api/features/regroup') {
+        dashboard = { ...DASHBOARD, grouping: { ...DASHBOARD.grouping, running: true, waiting: 3 } };
+        return json(dashboard, 202);
+      }
       return json({ detail: 'Not here' }, 404);
     }),
   );
@@ -135,7 +212,7 @@ describe('Marketplace', () => {
       path: '/api/setup',
       body: { name: 'Riley R&D', userId: 'rnd1', password: 'right-password-1', setupKey: 'the-setup-key-from-render' },
     });
-    expect(await screen.findByRole('heading', { name: 'Customer environments' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Features' })).toBeInTheDocument();
   });
 
   it('signs in, and says when the password is wrong', async () => {
@@ -154,7 +231,7 @@ describe('Marketplace', () => {
   });
 
   it('lists customer environments by customer, with their change requests and summaries counted', async () => {
-    show();
+    show('/environments');
     const acme = await screen.findByRole('region', { name: 'Acme Foods' });
     const card = within(acme).getByRole('link', { name: /Builder/ });
     expect(card).toHaveAttribute('href', '/environments/e1');
@@ -165,7 +242,7 @@ describe('Marketplace', () => {
 
   it('says what is wrong with an environment before adding it', async () => {
     const user = userEvent.setup();
-    show();
+    show('/environments');
     await user.click(await screen.findByRole('button', { name: 'Add environment' }));
     const form = screen.getByRole('form', { name: 'Add environment' });
     await user.type(within(form).getByLabelText('Customer'), 'Acme Foods');
@@ -205,5 +282,54 @@ describe('Marketplace', () => {
     expect(screen.getByRole('heading', { name: 'How to test it' })).toBeInTheDocument();
     expect(screen.getByText(/It asks for the temperature\./)).toBeInTheDocument();
     expect(screen.getByText("Frozen items aren't included.")).toBeInTheDocument();
+  });
+
+  it('shows the features customers built, by area, with how many environments built each', async () => {
+    const user = userEvent.setup();
+    show();
+    const receiving = await screen.findByRole('region', { name: /Receiving/ });
+    const card = within(receiving).getByRole('link', { name: /Temperatures of chilled goods at receiving/ });
+    expect(card).toHaveAttribute('href', '/features/f1');
+    expect(card).toHaveTextContent('2 environments');
+    expect(card).toHaveTextContent('2 customers');
+    expect(card).toHaveTextContent('About $1.50 and 315k tokens to build each');
+    expect(screen.getByRole('region', { name: /Picking/ })).toHaveTextContent('Short picks with a reason');
+    expect(screen.getByLabelText('Totals')).toHaveTextContent('$3.60');
+
+    // Grouping again from the start is confirmed first.
+    await user.click(screen.getByRole('button', { name: 'Group all again' }));
+    expect(sent).toHaveLength(0);
+    await user.click(within(screen.getByRole('group', { name: 'Confirm grouping again' })).getByRole('button', { name: 'Group all again' }));
+    expect(sent[0]).toEqual({ method: 'POST', path: '/api/features/regroup', body: null });
+    expect(await screen.findByText(/Grouping change requests into features: 3 change requests to go/)).toBeInTheDocument();
+  });
+
+  it('says why features need Claude when it is not set up', async () => {
+    dashboard = { ...DASHBOARD, grouping: { available: false, running: false, waiting: 3, problem: null }, areas: [] };
+    show();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Set ANTHROPIC_API_KEY on wms-marketplace');
+    expect(screen.queryByRole('button', { name: 'Group all again' })).not.toBeInTheDocument();
+  });
+
+  it("reports on a feature: who built it, the requirements it covers, and what it takes to build", async () => {
+    show('/features/f1');
+    expect(await screen.findByRole('heading', { name: 'Temperatures of chilled goods at receiving' })).toBeInTheDocument();
+    const facts = screen.getByLabelText('Feature facts');
+    expect(facts).toHaveTextContent('2Environments that built it2 customers');
+    expect(facts).toHaveTextContent('$1.50Average cost to build');
+    expect(facts).toHaveTextContent('315kAverage tokens300k in · 15k out');
+    expect(facts).toHaveTextContent('3.0Days from asked to accepted');
+
+    const requirements = screen.getByRole('table', { name: 'Functional requirements' });
+    const shared = within(requirements).getByText('Receiving asks for the temperature of chilled items').closest('tr')!;
+    expect(within(shared as HTMLElement).getByRole('link', { name: 'Acme Foods CR-000001' })).toHaveAttribute('href', '/changes/c1');
+    expect(within(shared as HTMLElement).getByRole('link', { name: 'Bolt Logistics CR-000004' })).toHaveAttribute('href', '/changes/c9');
+    expect(requirements).toHaveTextContent('Only for items marked chilled');
+
+    const changes = screen.getByRole('table', { name: 'Change requests in this feature' });
+    expect(within(changes).getByRole('link', { name: 'CR-000004 Capture cold-chain temperatures' })).toHaveAttribute('href', '/changes/c9');
+    expect(changes).toHaveTextContent('Bolt Logistics');
+    expect(screen.getByText('Where it changes the WMS')).toBeInTheDocument();
+    expect(screen.getByText(/real cost is lower/)).toBeInTheDocument();
   });
 });

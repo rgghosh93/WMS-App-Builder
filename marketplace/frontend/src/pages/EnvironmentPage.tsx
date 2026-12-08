@@ -77,7 +77,7 @@ export function EnvironmentPage() {
   const remove = async () => {
     try {
       await removeEnvironment(id);
-      navigate('/');
+      navigate('/environments');
     } catch (e) {
       setActionError(errorMessage(e));
     }
@@ -90,7 +90,7 @@ export function EnvironmentPage() {
 
   return (
     <>
-      <Link to="/" className="back">
+      <Link to="/environments" className="back">
         <ArrowLeft size={16} aria-hidden="true" />
         Customer environments
       </Link>

@@ -63,6 +63,21 @@ public class ChangeRecord {
     @Column(name = "summary_problem", length = 500)
     private String summaryProblem;
 
+    /** The approved plan's business part, as JSON. */
+    @Column(name = "plan")
+    private String plan;
+
+    /** The tokens each model used building it, as JSON. */
+    @Column(name = "token_usage")
+    private String tokenUsage;
+
+    /** The feature it was grouped into; none until it is grouped. */
+    @Column(name = "feature_id")
+    private UUID featureId;
+
+    @Column(name = "grouping_problem", length = 500)
+    private String groupingProblem;
+
     protected ChangeRecord() {
         // for JPA
     }
@@ -73,7 +88,9 @@ public class ChangeRecord {
         this.remoteId = remoteId;
     }
 
-    void update(Feed.Change c, String summaryJson) {
+    void update(Feed.Change c, String summaryJson, String planJson, String usageJson) {
+        this.plan = planJson;
+        this.tokenUsage = usageJson;
         this.number = cut(c.number(), 20);
         this.title = cut(c.title(), 200);
         this.status = cut(c.status(), 20);
@@ -110,4 +127,17 @@ public class ChangeRecord {
     public String getSummaryBy() { return summaryBy; }
     public Instant getSummaryAt() { return summaryAt; }
     public String getSummaryProblem() { return summaryProblem; }
+    public String getPlan() { return plan; }
+    public String getTokenUsage() { return tokenUsage; }
+    public UUID getFeatureId() { return featureId; }
+    public String getGroupingProblem() { return groupingProblem; }
+
+    public void groupInto(UUID featureId) {
+        this.featureId = featureId;
+        this.groupingProblem = null;
+    }
+
+    public void couldNotGroup(String problem) {
+        this.groupingProblem = problem.length() <= 500 ? problem : problem.substring(0, 497) + "…";
+    }
 }

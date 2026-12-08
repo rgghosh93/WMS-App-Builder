@@ -65,9 +65,16 @@ public class Environments {
     private final ObjectMapper mapper;
     private final TransactionTemplate transactions;
     private final boolean httpOnThisComputer;
+    private final org.springframework.context.ApplicationEventPublisher events;
+
+    /** An environment was read: what is new in it can be grouped into features. */
+    public record Read(UUID environmentId) {
+    }
 
     Environments(EnvironmentRepository environments, ChangeRecordRepository records, FeedReader reader, ObjectMapper mapper,
-                 TransactionTemplate transactions, @Value("${marketplace.sync.allow-http-localhost:false}") boolean httpOnThisComputer) {
+                 TransactionTemplate transactions, @Value("${marketplace.sync.allow-http-localhost:false}") boolean httpOnThisComputer,
+                 org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.environments = environments;
         this.records = records;
         this.reader = reader;
@@ -166,6 +173,7 @@ public class Environments {
             return view(id);
         }
         transactions.executeWithoutResult(t -> keep(find(id), feed));
+        events.publishEvent(new Read(id));
         return view(id);
     }
 
@@ -179,7 +187,9 @@ public class Environments {
             }
             ChangeRecord record = had.computeIfAbsent(change.id(), remote -> new ChangeRecord(environment.getId(), remote));
             Map<String, Object> summary = change.summary() == null ? null : change.summary().summary();
-            record.update(change, summary == null ? null : mapper.writeValueAsString(summary));
+            record.update(change, summary == null ? null : mapper.writeValueAsString(summary),
+                    change.plan() == null ? null : mapper.writeValueAsString(change.plan()),
+                    change.usage() == null ? null : mapper.writeValueAsString(change.usage()));
             records.save(record);
         }
         // Gone from the environment, gone here.

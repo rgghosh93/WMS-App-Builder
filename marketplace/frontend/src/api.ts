@@ -205,3 +205,95 @@ export function when(at: string | null): string {
 export function day(at: string | null): string {
   return at ? new Date(at).toLocaleDateString() : '—';
 }
+
+// --- Features ---------------------------------------------------------------------------------------------------------
+
+export interface Grouping {
+  /** Claude is set up, so change requests can be grouped. */
+  available: boolean;
+  running: boolean;
+  /** Accepted change requests not grouped yet. */
+  waiting: number;
+  problem: string | null;
+}
+
+export interface FeatureCard {
+  id: string;
+  area: string;
+  name: string;
+  problem: string;
+  environments: number;
+  customers: number;
+  changeRequests: number;
+  averageCost: number | null;
+  averageTokens: number | null;
+  lastAccepted: string | null;
+}
+
+export interface Dashboard {
+  grouping: Grouping;
+  totals: { features: number; changeRequests: number; environments: number; customers: number; cost: number | null };
+  areas: { area: string; features: FeatureCard[] }[];
+}
+
+export interface FeatureReport {
+  id: string;
+  area: string;
+  name: string;
+  problem: string;
+  environments: number;
+  customers: number;
+  changeRequests: {
+    id: string;
+    number: string;
+    title: string;
+    environmentId: string;
+    customer: string;
+    environment: string;
+    createdAt: string | null;
+    acceptedAt: string | null;
+    acceptedBy: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    cost: number | null;
+    hasSummary: boolean;
+  }[];
+  requirements: { requirement: string; detail: string | null; from: { changeId: string; number: string; customer: string; environment: string }[] }[];
+  parts: { area: string; what: string; number: string }[];
+  size: {
+    averageInputTokens: number;
+    averageOutputTokens: number;
+    averageCost: number | null;
+    totalCost: number | null;
+    smallestCost: number | null;
+    largestCost: number | null;
+    costKnownFor: number;
+    averageDaysToAccept: number | null;
+  };
+  firstAccepted: string | null;
+  lastAccepted: string | null;
+}
+
+export const getDashboard = (signal?: AbortSignal) => request<Dashboard>('/api/dashboard', { signal });
+
+export const getFeature = (id: string, signal?: AbortSignal) => request<FeatureReport>(`/api/features/${id}`, { signal });
+
+export const groupFeatures = () => request<Dashboard>('/api/features/group', { method: 'POST' });
+
+export const regroupFeatures = () => request<Dashboard>('/api/features/regroup', { method: 'POST' });
+
+export function money(value: number | null | undefined): string {
+  if (value === null || value === undefined) return '—';
+  return value.toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: value < 10 ? 2 : 0 });
+}
+
+export function tokens(value: number | null | undefined): string {
+  if (value === null || value === undefined) return '—';
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${Math.round(value / 1_000)}k`;
+  return String(value);
+}
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
