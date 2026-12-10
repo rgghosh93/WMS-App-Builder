@@ -156,6 +156,80 @@ class DashboardTest {
     }
 
     @Test
+    void outboundFillRateCountsOrdersThatShippedEveryLineInFull() throws Exception {
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        JsonNode before = dashboard("outbound");
+        long[] weekBefore = counts(figureNode(before, "fill-rate-week").get("hint").asString());
+
+        // Shipped in the last 7 days.
+        lines(order("FR-FULL", today, "SHIPPED", today.minusDays(1)), new int[] {5, 5, 0}, new int[] {2, 2, 0});
+        lines(order("FR-SIX-DAYS", today, "SHIPPED", today.minusDays(6)), new int[] {1, 1, 0});  // first day of the 7
+        lines(order("FR-CLOSED-PART", today, "SHIPPED", today), new int[] {5, 3, 2});              // a line closed short part-way
+        lines(order("FR-CLOSED-LINE", today, "SHIPPED", today.minusDays(3)), new int[] {4, 4, 0},
+                new int[] {3, 0, 3});                                                              // a line closed short with nothing shipped
+        lines(order("FR-NODATE", null, "SHIPPED", today), new int[] {2, 2, 0});                   // counts: fill rate needs no ship date
+        // Not counted.
+        lines(order("FR-OLD", today.minusDays(10), "SHIPPED", today.minusDays(7)), new int[] {1, 1, 0}); // left 7 days ago: just outside
+        lines(order("FR-PART", today, "PARTIALLY_SHIPPED", today), new int[] {4, 2, 0});         // not finished shipping
+        lines(order("FR-CANCELLED", today, "CANCELLED", null), new int[] {3, 0, 3});
+
+        JsonNode fill = figureNode(dashboard("outbound"), "fill-rate-week");
+        long[] weekAfter = counts(fill.get("hint").asString());
+        assertThat(weekAfter[0] - weekBefore[0]).as("shipped complete").isEqualTo(3);
+        assertThat(weekAfter[1] - weekBefore[1]).as("shipped").isEqualTo(5);
+        assertThat(fill.get("hint").asString()).endsWith("orders shipped complete");
+        assertThat(fill.get("value").asLong()).isEqualTo(DashboardService.percent(weekAfter[0], weekAfter[1]));
+        assertThat(fill.get("unit").asString()).isEqualTo("%");
+        assertThat(fill.get("label").asString()).isEqualTo("Order fill rate, last 7 days");
+        assertThat(fill.get("link").asString()).isEqualTo("/outbound/orders");
+    }
+
+    @Test
+    void outboundCountsShortPicksAndListsTheItemsMostOftenPickedShort() throws Exception {
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        JsonNode before = dashboard("outbound");
+        long picksBefore = figure(before, "short-picks-week");
+
+        String often = item("SP-OFTEN", "Often short widget");
+        String once = item("SP-ONCE", "Once short gadget");
+        List<String> places = db.queryForList("SELECT CAST(id AS VARCHAR) FROM locations ORDER BY location_id LIMIT 2", String.class);
+        UUID order = order("SP-ORDER", today, "PICKING", null);
+        UUID task = pickTask();
+        shortPick(task, order, often, places.get(0), 5, 2, today);          // 3 missing
+        shortPick(task, order, often, places.get(1), 4, 0, today.minusDays(6)); // 4 missing
+        shortPick(task, order, once, places.get(0), 6, 1, today.minusDays(2)); // 5 missing
+        shortPick(task, order, once, places.get(0), 2, 0, today.minusDays(8)); // too long ago
+        UUID fine = shortPick(task, order, once, places.get(0), 2, 2, today);
+        db.update("UPDATE pick_task_details SET status = 'PICKED' WHERE id = ?", fine); // picked in full: not short
+
+        JsonNode after = dashboard("outbound");
+        JsonNode picks = figureNode(after, "short-picks-week");
+        assertThat(picks.get("value").asLong() - picksBefore).isEqualTo(3);
+        assertThat(picks.get("unit").asString()).isEqualTo("pick lines");
+        assertThat(picks.get("tone").asString()).isEqualTo("WARNING");
+        assertThat(picks.get("link").asString()).isEqualTo("/picking/tasks");
+        assertThat(picks.get("hint").asString()).endsWith("EA missing");
+
+        JsonNode list = null;
+        for (JsonNode a : after.get("attention")) {
+            if (a.get("key").asString().equals("most-short")) {
+                list = a;
+            }
+        }
+        assertThat(list).isNotNull();
+        assertThat(list.get("title").asString()).isEqualTo("Most picked short, last 7 days");
+        JsonNode rows = list.get("rows");
+        assertThat(rows.at("/0/title").asString()).isEqualTo("SP-OFTEN · Often short widget");
+        assertThat(rows.at("/0/subtitle").asString()).isEqualTo("7 EA missing from 2 locations");
+        assertThat(rows.at("/0/detail").asString()).isEqualTo("2 times");
+        assertThat(rows.at("/0/link").asString()).isEqualTo("/inventory/by-item?q=SP-OFTEN");
+        assertThat(rows.at("/1/title").asString()).isEqualTo("SP-ONCE · Once short gadget");
+        assertThat(rows.at("/1/subtitle").asString()).isEqualTo("5 EA missing from 1 location");
+        assertThat(rows.at("/1/detail").asString()).isEqualTo("1 time");
+        assertThat(rows.at("/1/link").asString()).isEqualTo("/inventory/by-item?q=SP-ONCE");
+    }
+
+    @Test
     void percentagesAreWholeAndNeverRoundToAllOrNothing() {
         assertThat(DashboardService.percent(0, 0)).isNull();
         assertThat(DashboardService.percent(2, 3)).isEqualTo(67L);
@@ -223,7 +297,7 @@ class DashboardTest {
     }
 
     /** An order in the demo facility due on {@code due}, and if {@code shipped} isn't null a shipment that left at noon that day. */
-    private void order(String number, LocalDate due, String status, LocalDate shipped) {
+    private UUID order(String number, LocalDate due, String status, LocalDate shipped) {
         Map<String, Object> demo = db.queryForMap("SELECT facility_id, owner_id FROM outbound_orders ORDER BY order_number LIMIT 1");
         UUID id = UUID.randomUUID();
         Timestamp now = Timestamp.from(Instant.now());
@@ -240,6 +314,65 @@ class DashboardTest {
                     VALUES (?, ?, ?, 'SHIPPED', ?, ?, ?, 0, ?)""",
                     UUID.randomUUID(), "OTS-" + UUID.randomUUID().toString().substring(0, 8), id, at, at, at, demo.get("facility_id"));
         }
+        return id;
+    }
+
+    /** Lines on an order, each {ordered, shipped, closed short}; everything shipped was picked and packed first. */
+    private void lines(UUID order, int[]... lines) {
+        List<String> items = db.queryForList("SELECT CAST(id AS VARCHAR) FROM items ORDER BY item_id LIMIT " + lines.length, String.class);
+        Object facility = db.queryForObject("SELECT facility_id FROM outbound_orders WHERE id = ?", Object.class, order);
+        for (int i = 0; i < lines.length; i++) {
+            int ordered = lines[i][0];
+            int shipped = lines[i][1];
+            int closed = lines[i][2];
+            String status = shipped == 0 ? "CANCELLED" : shipped + closed >= ordered ? "SHIPPED" : "PACKED";
+            db.update("""
+                    INSERT INTO order_lines (id, order_id, line_number, item_id, ordered_quantity, allocated_quantity, picked_quantity,
+                                             packed_quantity, shipped_quantity, closed_quantity, status, facility_id)
+                    VALUES (?, ?, ?, CAST(? AS UUID), ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    UUID.randomUUID(), order, i + 1, items.get(i), ordered, shipped, shipped, shipped, shipped, closed, status, facility);
+        }
+    }
+
+    /** A new item; its item code. */
+    private String item(String code, String description) {
+        Timestamp now = Timestamp.from(Instant.now());
+        Object owner = db.queryForObject("SELECT owner_id FROM outbound_orders ORDER BY order_number LIMIT 1", Object.class);
+        db.update("""
+                INSERT INTO items (id, item_id, description, status, lot_controlled, serial_controlled, expiry_controlled,
+                                   created_at, updated_at, version, owner_id)
+                VALUES (?, ?, ?, 'ACTIVE', FALSE, FALSE, FALSE, ?, ?, 0, ?)""", UUID.randomUUID(), code, description, now, now, owner);
+        return code;
+    }
+
+    private UUID pickTask() {
+        Object facility = db.queryForObject("SELECT facility_id FROM outbound_orders ORDER BY order_number LIMIT 1", Object.class);
+        UUID id = UUID.randomUUID();
+        Timestamp now = Timestamp.from(Instant.now());
+        db.update("""
+                INSERT INTO pick_tasks (id, task_number, status, created_at, updated_at, version, facility_id)
+                VALUES (?, ?, 'COMPLETED', ?, ?, 0, ?)""", id, "SPT-" + UUID.randomUUID().toString().substring(0, 8), now, now, facility);
+        return id;
+    }
+
+    /** A pick of {@code quantity} closed short with {@code picked} found, at noon on {@code day}. */
+    private UUID shortPick(UUID task, UUID order, String item, String location, int quantity, int picked, LocalDate day) {
+        Map<String, Object> o = db.queryForMap("SELECT facility_id FROM outbound_orders WHERE id = ?", order);
+        Object itemId = db.queryForObject("SELECT id FROM items WHERE item_id = ?", Object.class, item);
+        int number = db.queryForObject("SELECT COUNT(*) FROM pick_task_details WHERE pick_task_id = ?", Integer.class, task) + 1;
+        UUID line = UUID.randomUUID();
+        db.update("""
+                INSERT INTO order_lines (id, order_id, line_number, item_id, ordered_quantity, allocated_quantity, picked_quantity, status,
+                                         facility_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'PICKED', ?)""", line, order, number, itemId, quantity, picked, picked, o.get("facility_id"));
+        UUID id = UUID.randomUUID();
+        Timestamp at = Timestamp.from(day.atTime(12, 0).toInstant(ZoneOffset.UTC));
+        db.update("""
+                INSERT INTO pick_task_details (id, pick_task_id, detail_number, order_id, order_line_id, item_id, quantity, from_location_id,
+                                               status, picked_quantity, picked_at, created_at, updated_at, version, facility_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS UUID), 'SHORT', ?, ?, ?, ?, 0, ?)""",
+                id, task, number, order, line, itemId, quantity, location, picked, at, at, at, o.get("facility_id"));
+        return id;
     }
 
     private static JsonNode rowFor(JsonNode rows, String number) {
