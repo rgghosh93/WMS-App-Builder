@@ -5,12 +5,14 @@ import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import com.wms.demo.DemoHistoryLoader;
 import com.wms.masterdata.item.ItemRepository;
 
 /**
@@ -23,7 +25,7 @@ import com.wms.masterdata.item.ItemRepository;
  *   <li>Summit Outfitters: a specific granola lot that is on quality hold, so backordered</li>
  *   <li>Harbor Cafe and Pine Street Deli: small orders picked together on one batch task</li>
  * </ul>
- * Runs after the demo inventory loader.
+ * Runs after the demo inventory loader, and after the demo history when there is one: these are today's.
  */
 @Component
 @ConditionalOnProperty(name = "wms.demo-data.enabled", havingValue = "true")
@@ -35,8 +37,11 @@ public class DemoOrderLoader implements ApplicationRunner {
     private final OrderRepository orders;
     private final OrderService orderService;
     private final ItemRepository items;
+    private final ObjectProvider<DemoHistoryLoader> history;
 
-    public DemoOrderLoader(OrderRepository orders, OrderService orderService, ItemRepository items) {
+    public DemoOrderLoader(OrderRepository orders, OrderService orderService, ItemRepository items,
+                           ObjectProvider<DemoHistoryLoader> history) {
+        this.history = history;
         this.orders = orders;
         this.orderService = orderService;
         this.items = items;
@@ -44,7 +49,7 @@ public class DemoOrderLoader implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        if (orders.count() > 0 || items.findByItemId("SKU-10001").isEmpty()) {
+        if (orders.count() > 0 && !historyJustMade() || items.findByItemId("SKU-10001").isEmpty()) {
             return;
         }
         LocalDate today = LocalDate.now();
@@ -72,6 +77,11 @@ public class DemoOrderLoader implements ApplicationRunner {
                         line("SKU-10004", 4, null))));
         orderService.allocateBatch(batch.stream().map(r -> orderService.create(r, false).id()).toList());
         log.info("Loaded {} demo orders", demo.size() + batch.size());
+    }
+
+    private boolean historyJustMade() {
+        DemoHistoryLoader loader = history.getIfAvailable();
+        return loader != null && loader.loadedThisStart();
     }
 
     private static OrderRequest.Line line(String itemId, int quantity, String lot) {

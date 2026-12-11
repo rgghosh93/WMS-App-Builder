@@ -40,6 +40,8 @@ public class PreviewManager {
 
     private static final Logger log = LoggerFactory.getLogger(PreviewManager.class);
     static final Duration STARTING_LIMIT = Duration.ofMinutes(8);
+    /** Days of history a fresh demo warehouse gets in a preview: enough for its dashboards, short enough to start quickly. */
+    static final int DEMO_HISTORY_DAYS = 14;
 
     public enum State { STARTING, RUNNING, FAILED }
 
@@ -448,7 +450,8 @@ public class PreviewManager {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         ProcessBuilder builder = new ProcessBuilder(java, "-Xmx" + launch.memory(), "-XX:+ExitOnOutOfMemoryError", "-jar",
                 jar.toString(), "--server.port=" + launch.port(), "--wms.builder.enabled=false",
-                "--wms.demo-data.enabled=" + launch.demoData(), "--wms.preview.enabled=true", "--wms.preview.key=" + launch.key(),
+                "--wms.demo-data.enabled=" + launch.demoData(), "--wms.demo-data.history-days=" + DEMO_HISTORY_DAYS,
+                "--wms.preview.enabled=true", "--wms.preview.key=" + launch.key(),
                 "--wms.preview.builder-url=" + launch.builderUrl())
                 .directory(backend.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()));
         Workspace.secure(builder.environment(), false);

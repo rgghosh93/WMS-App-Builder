@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, useParams } from 'react-router-dom';
 import { AlertOctagon, AlertTriangle, CheckCircle2, ChevronRight, RefreshCw } from 'lucide-react';
-import { getDashboard, type Attention, type Dashboard, type Figure, type Tone } from '../../api/dashboards';
+import { getDashboard, PERIODS, type Attention, type Dashboard, type Figure, type Period, type Tone } from '../../api/dashboards';
 import { errorMessage } from '../../api/http';
 import { ChartCard, formatNumber } from './DashboardCharts';
 
@@ -62,11 +62,12 @@ function DashboardView({ id }: { id: string }) {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [days, setDays] = useState<Period>(14);
 
   const load = useCallback(
     (signal?: AbortSignal) => {
       setLoading(true);
-      return getDashboard(id, signal)
+      return getDashboard(id, signal, days)
         .then((found) => {
           setDashboard(found);
           setError(null);
@@ -76,7 +77,7 @@ function DashboardView({ id }: { id: string }) {
         })
         .finally(() => setLoading(false));
     },
-    [id],
+    [id, days],
   );
 
   useEffect(() => {
@@ -109,6 +110,16 @@ function DashboardView({ id }: { id: string }) {
           <RefreshCw size={13} aria-hidden="true" className={loading ? 'spin' : undefined} />
           Refresh
         </button>
+        <label className="dash__period">
+          Charts over
+          <select value={days} onChange={(e) => setDays(Number(e.target.value) as Period)}>
+            {PERIODS.map((p) => (
+              <option key={p} value={p}>
+                last {p} days
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       <section className="dash-figures" aria-label={`${dashboard.title} figures`}>

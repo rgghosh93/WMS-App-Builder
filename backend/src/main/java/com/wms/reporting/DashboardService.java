@@ -37,8 +37,9 @@ import com.wms.reporting.Dashboard.Tone;
 @Service
 public class DashboardService {
 
-    /** How many days the day-by-day charts cover, today included. */
+    /** How many days the day-by-day charts cover, today included, unless asked for another of {@link #PERIODS}. */
     static final int DAYS = 14;
+    public static final List<Integer> PERIODS = List.of(14, 30, 90);
     /** How many things a "needs attention" list shows. */
     static final int LISTED = 8;
 
@@ -55,8 +56,18 @@ public class DashboardService {
 
     @Transactional(readOnly = true)
     public Dashboard dashboard(String id) {
+        return dashboard(id, DAYS);
+    }
+
+    /** @param days how many days the day-by-day charts cover: one of {@link #PERIODS} */
+    @Transactional(readOnly = true)
+    public Dashboard dashboard(String id, int days) {
+        if (!PERIODS.contains(days)) {
+            throw ApiException.invalid("Choose " + PERIODS.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + " days",
+                    Map.of("days", "one of " + PERIODS));
+        }
         Instant now = Instant.now();
-        Scope scope = new Scope(Site.current(), LocalDate.ofInstant(now, zone), now);
+        Scope scope = new Scope(Site.current(), LocalDate.ofInstant(now, zone), now, days);
         return switch (id) {
             case "inbound" -> inbound(scope);
             case "outbound" -> outbound(scope);
@@ -67,7 +78,7 @@ public class DashboardService {
     }
 
     /** The facility, and what "today" is there. */
-    private record Scope(UUID facility, LocalDate today, Instant now) {
+    private record Scope(UUID facility, LocalDate today, Instant now, int days) {
     }
 
     // --- Inbound -----------------------------------------------------------------------------------------------------
@@ -219,11 +230,12 @@ public class DashboardService {
         long countsOpen = count("SELECT COUNT(*) FROM count_tasks WHERE facility_id = :f AND status IN ('OPEN', 'COUNTING', 'RECOUNT')", s);
         long countsReview = count("SELECT COUNT(*) FROM count_tasks WHERE facility_id = :f AND status = 'REVIEW'", s);
 
-        // Adjustments made in the last 30 days, by reason: the most common five, and the rest together.
+        // Adjustments made in the last 30 days, by reason: the most common five, and the rest together. Small ones are
+        // applied straight away, without a decision.
         Map<String, Long> reasons = new LinkedHashMap<>();
         db.query("""
                 SELECT COALESCE(reason, 'No reason given') AS reason, COUNT(*) AS n FROM inventory_adjustments
-                WHERE facility_id = :f AND status = 'APPLIED' AND decided_at >= :month
+                WHERE facility_id = :f AND status = 'APPLIED' AND COALESCE(decided_at, requested_at) >= :month
                 GROUP BY COALESCE(reason, 'No reason given') ORDER BY COUNT(*) DESC""",
                 params(s).addValue("month", start(s.today().minusDays(29))), rs -> {
                     reasons.put(rs.getString("reason"), rs.getLong("n"));
@@ -366,25 +378,26 @@ public class DashboardService {
     }
 
     /**
-     * A value for each of the last {@link #DAYS} days, today last, from rows of {@code at} (a moment) and {@code amount}.
+     * A value for each of the scope's last days, today last, from rows of {@code at} (a moment) and {@code amount}.
      * Days begin at midnight in the warehouse's time zone; days with nothing are 0.
      */
     private Chart days(String key, String title, String unit, Scope s, String sql) {
-        LocalDate first = s.today().minusDays(DAYS - 1L);
-        long[] totals = new long[DAYS];
+        int n = s.days();
+        LocalDate first = s.today().minusDays(n - 1L);
+        long[] totals = new long[n];
         db.query(sql, params(s).addValue("from", start(first)), rs -> {
             LocalDate day = LocalDate.ofInstant(rs.getObject("at", OffsetDateTime.class).toInstant(), zone);
             int index = (int) ChronoUnit.DAYS.between(first, day);
-            if (index >= 0 && index < DAYS) {
+            if (index >= 0 && index < n) {
                 totals[index] += rs.getLong("amount");
             }
         });
         List<Point> points = new ArrayList<>();
-        for (int i = 0; i < DAYS; i++) {
+        for (int i = 0; i < n; i++) {
             LocalDate day = first.plusDays(i);
             points.add(new Point(day.equals(s.today()) ? "Today" : day(day), day, totals[i]));
         }
-        return new Chart(key, title + ", last " + DAYS + " days", Kind.DAYS, unit, points);
+        return new Chart(key, title + ", last " + n + " days", Kind.DAYS, unit, points);
     }
 
     /** Midnight at the start of {@code day} in the warehouse's time zone. */

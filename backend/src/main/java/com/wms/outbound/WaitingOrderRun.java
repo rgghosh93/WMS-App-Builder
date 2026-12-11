@@ -20,6 +20,7 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import com.wms.common.ActiveStatus;
+import com.wms.common.Automation;
 import com.wms.facility.Facility;
 import com.wms.facility.FacilityRepository;
 import com.wms.facility.Site;
@@ -83,7 +84,7 @@ public class WaitingOrderRun {
 
         @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
         void freed(StockFreed stock) {
-            if (queued.add(stock)) {
+            if (!Automation.paused() && queued.add(stock)) {
                 worker.execute(() -> {
                     // Taken off first: what is freed while this runs has to be looked at again.
                     queued.remove(stock);
@@ -95,6 +96,9 @@ public class WaitingOrderRun {
         @Scheduled(fixedDelayString = "${wms.orders.waiting-interval-seconds:60}", initialDelayString = "${wms.orders.waiting-interval-seconds:60}",
                 timeUnit = TimeUnit.SECONDS)
         void often() {
+            if (Automation.paused()) {
+                return;
+            }
             List<Facility> all = facilities.findByStatusOrderByCodeAsc(ActiveStatus.ACTIVE);
             worker.execute(() -> all.forEach(f -> safely(f.getId(), run::all)));
         }

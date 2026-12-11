@@ -3879,6 +3879,18 @@ a.carton__lpn {
   font-size: 13px;
 }
 
+.dash__period {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.dash__period select {
+  font: inherit;
+  padding: 2px 6px;
+}
+
 .dash__as-of .link-button {
   display: inline-flex;
   align-items: center;

@@ -66,6 +66,10 @@ export function listDashboards(signal?: AbortSignal): Promise<DashboardListing[]
   return request('/api/dashboards', { signal });
 }
 
-export function getDashboard(id: string, signal?: AbortSignal): Promise<Dashboard> {
-  return request(`/api/dashboards/${id}`, { signal });
+/** How many days the day-by-day charts can cover. */
+export const PERIODS = [14, 30, 90] as const;
+export type Period = (typeof PERIODS)[number];
+
+export function getDashboard(id: string, signal?: AbortSignal, days: Period = 14): Promise<Dashboard> {
+  return request(days === 14 ? `/api/dashboards/${id}` : `/api/dashboards/${id}?days=${days}`, { signal });
 }

@@ -5,15 +5,17 @@ import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import com.wms.demo.DemoHistoryLoader;
 import com.wms.masterdata.item.ItemRepository;
 
-/** Two demo ASNs for local dev when there are none: one by item, one by announced LPN. */
+/** Two demo ASNs for local dev when there are none (or only the demo history's): one by item, one by announced LPN. */
 @Component
 @ConditionalOnProperty(name = "wms.demo-data.enabled", havingValue = "true")
 @Order(50)
@@ -24,8 +26,10 @@ public class DemoAsnLoader implements ApplicationRunner {
     private final AsnRepository asns;
     private final AsnService service;
     private final ItemRepository items;
+    private final ObjectProvider<DemoHistoryLoader> history;
 
-    public DemoAsnLoader(AsnRepository asns, AsnService service, ItemRepository items) {
+    public DemoAsnLoader(AsnRepository asns, AsnService service, ItemRepository items, ObjectProvider<DemoHistoryLoader> history) {
+        this.history = history;
         this.asns = asns;
         this.service = service;
         this.items = items;
@@ -33,7 +37,9 @@ public class DemoAsnLoader implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        if (asns.count() > 0 || items.findByItemId("SKU-10001").isEmpty() || items.findByItemId("SKU-20001").isEmpty()) {
+        DemoHistoryLoader loader = history.getIfAvailable();
+        boolean historyJustMade = loader != null && loader.loadedThisStart();
+        if (asns.count() > 0 && !historyJustMade || items.findByItemId("SKU-10001").isEmpty() || items.findByItemId("SKU-20001").isEmpty()) {
             return;
         }
         LocalDate today = LocalDate.now();

@@ -8,6 +8,12 @@
       "port": 8080
     },
     {
+      "name": "wms-backend-demo",
+      "runtimeExecutable": "C:\\Users\\rghosh\\WMS App Builder\\backend\\mvnw.cmd",
+      "runtimeArgs": ["-f", "C:\\Users\\rghosh\\WMS App Builder\\backend\\pom.xml", "spring-boot:run", "-Dspring-boot.run.workingDirectory=C:\\Users\\rghosh\\WMS App Builder\\backend", "-Dspring-boot.run.arguments=--spring.datasource.url=jdbc:h2:file:./data-demo/wms;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH"],
+      "port": 8080
+    },
+    {
       "name": "wms-frontend",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "C:\\Users\\rghosh\\WMS App Builder\\frontend", "run", "dev"],

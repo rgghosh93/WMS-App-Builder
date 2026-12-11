@@ -102,6 +102,8 @@ function DayColumns({ chart }: { chart: Chart }) {
   const barW = Math.min(24, slot * 0.6);
   const y = (v: number) => PAD.top + plotH - (v / top) * plotH;
   const point = hover === null ? null : chart.points[hover];
+  // Label every day, every other day, or about a week apart, counting back from today so today always has its label.
+  const every = Math.max(1, Math.ceil(chart.points.length / 8));
 
   return (
     <div className="viz-plot" onMouseLeave={() => setHover(null)}>
@@ -131,7 +133,7 @@ function DayColumns({ chart }: { chart: Chart }) {
                   d={`M${x0},${y(0)} V${yTop + r} Q${x0},${yTop} ${x0 + r},${yTop} H${x0 + barW - r} Q${x0 + barW},${yTop} ${x0 + barW},${yTop + r} V${y(0)} Z`}
                 />
               )}
-              {(i % 2 === chart.points.length % 2 || i === chart.points.length - 1) && (
+              {(chart.points.length - 1 - i) % (chart.points.length <= 14 ? 2 : every) === 0 && (
                 <text x={cx} y={HEIGHT - 8} textAnchor="middle" className={`viz-axis${i === chart.points.length - 1 ? ' viz-axis--now' : ''}`}>
                   {p.label}
                 </text>

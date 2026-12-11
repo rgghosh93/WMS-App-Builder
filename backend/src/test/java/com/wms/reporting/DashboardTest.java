@@ -53,6 +53,17 @@ class DashboardTest {
     }
 
     @Test
+    void dayChartsCanCoverLonger() throws Exception {
+        JsonNode d = mapper.readTree(mvc.perform(get("/api/dashboards/outbound").param("days", "90")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        JsonNode shipped = d.at("/charts/1");
+        assertThat(shipped.get("title").asString()).endsWith("last 90 days");
+        assertThat(shipped.get("points").size()).isEqualTo(90);
+        assertThat(shipped.at("/points/89/label").asString()).isEqualTo("Today");
+        mvc.perform(get("/api/dashboards/outbound").param("days", "7")).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void inventoryAddsUpTheStock() throws Exception {
         JsonNode d = dashboard("inventory");
         long onHand = db.queryForObject("SELECT COALESCE(SUM(quantity), 0) FROM inventory", Long.class);
