@@ -49,7 +49,8 @@ const INBOUND: Dashboard = {
 let asked: string[];
 
 function Where() {
-  return <p data-testid="where">{useLocation().pathname}</p>;
+  const { pathname, search } = useLocation();
+  return <p data-testid="where">{pathname + search}</p>;
 }
 
 function show(path: string) {
@@ -170,6 +171,43 @@ describe('Dashboards', () => {
     expect(table).toHaveTextContent('Percent');
     expect(table).toHaveTextContent('90%18 of 20 orders on time');
     expect(table).toHaveTextContent('—No orders with a ship date shipped');
+  });
+
+  it('shows the fill rate and short picks, and opens a short-picked item in Inventory by Item', async () => {
+    const OUTBOUND: Dashboard = {
+      ...INBOUND,
+      id: 'outbound',
+      title: 'outbound',
+      figures: [
+        { key: 'fill-rate-week', label: 'Order fill rate, last 7 days', value: 90, unit: '%', hint: '18 of 20 orders shipped complete', tone: 'NEUTRAL', link: '/outbound/orders' },
+        { key: 'short-picks-week', label: 'Short picks, last 7 days', value: 3, unit: 'pick lines', hint: '12 EA missing', tone: 'WARNING', link: '/picking/tasks' },
+      ],
+      charts: [],
+      attention: [
+        {
+          key: 'most-short',
+          title: 'Most picked short, last 7 days',
+          empty: 'Nothing was picked short.',
+          rows: [
+            { title: 'SKU-100 · Blue widget', subtitle: '7 EA missing from 2 locations', detail: '2 times', tone: 'WARNING', link: '/inventory/by-item?q=SKU-100' },
+          ],
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(OUTBOUND), { status: 200 })));
+    const user = userEvent.setup();
+    show('/reporting/dashboards/outbound');
+
+    const figures = await screen.findByRole('region', { name: 'outbound figures' });
+    expect(within(figures).getByRole('link', { name: /Order fill rate/ })).toHaveTextContent(
+      'Order fill rate, last 7 days90%18 of 20 orders shipped complete',
+    );
+    expect(within(figures).getByRole('link', { name: /Short picks/ })).toHaveTextContent('Short picks, last 7 days3 pick lines12 EA missing');
+
+    const list = screen.getByRole('region', { name: 'Most picked short, last 7 days' });
+    expect(list).toHaveTextContent('SKU-100 · Blue widget7 EA missing from 2 locations2 times');
+    await user.click(within(list).getByRole('link'));
+    expect(screen.getByTestId('where')).toHaveTextContent('/inventory/by-item?q=SKU-100');
   });
 
   it('chooses round numbers for the axis', () => {

@@ -1,5 +1,7 @@
 package com.wms.reporting;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -205,6 +207,28 @@ public class DashboardService {
             weekOnTime += onTime.onTime()[i];
         }
 
+        long[] fill = fillRate(s);
+        MapSqlParameterSource lastWeek = params(s).addValue("week", start(s.today().minusDays(WEEK - 1L)));
+        long[] shortPicks = db.queryForObject("""
+                SELECT COUNT(*) AS picks, COALESCE(SUM(quantity - picked_quantity), 0) AS missing FROM pick_task_details
+                WHERE facility_id = :f AND status = 'SHORT' AND picked_at >= :week""", lastWeek,
+                (rs, i) -> new long[] {rs.getLong("picks"), rs.getLong("missing")});
+        List<Row> mostShort = db.query("""
+                SELECT i.item_id, i.description, COUNT(*) AS times, SUM(d.quantity - d.picked_quantity) AS missing,
+                       COUNT(DISTINCT d.from_location_id) AS places
+                FROM pick_task_details d JOIN items i ON i.id = d.item_id
+                WHERE d.facility_id = :f AND d.status = 'SHORT' AND d.picked_at >= :week
+                GROUP BY i.id, i.item_id, i.description
+                ORDER BY COUNT(*) DESC, SUM(d.quantity - d.picked_quantity) DESC, i.item_id""" + " LIMIT " + LISTED, lastWeek, (rs, i) -> {
+            long times = rs.getLong("times");
+            long places = rs.getLong("places");
+            String item = rs.getString("item_id");
+            return new Row(item + " · " + nullToEmpty(rs.getString("description")),
+                    rs.getLong("missing") + " EA missing from " + places + (places == 1 ? " location" : " locations"),
+                    times + (times == 1 ? " time" : " times"), times > 1 ? Tone.WARNING : Tone.NEUTRAL,
+                    "/inventory/by-item?q=" + URLEncoder.encode(item, StandardCharsets.UTF_8));
+        });
+
         return new Dashboard("outbound", "Outbound", s.now(), List.of(
                 new Figure("open", "Open orders", openOrders, "orders", "Not shipped or cancelled", Tone.NEUTRAL, "/outbound/orders"),
                 new Figure("late", "Late orders", late, "orders", "Past their ship date", late > 0 ? Tone.WARNING : Tone.GOOD, "/outbound/orders"),
@@ -218,14 +242,47 @@ public class DashboardService {
                         shippedToday_ == 0 ? "No orders with a ship date have shipped today" : ofOrders(onTimeToday, shippedToday_),
                         Tone.NEUTRAL, "/outbound/orders"),
                 new Figure("on-time-week", "On time, last " + WEEK + " days", percent(weekOnTime, week), "%",
-                        week == 0 ? "No orders with a ship date shipped" : ofOrders(weekOnTime, week), Tone.NEUTRAL, "/outbound/orders")),
+                        week == 0 ? "No orders with a ship date shipped" : ofOrders(weekOnTime, week), Tone.NEUTRAL, "/outbound/orders"),
+                new Figure("fill-rate-week", "Order fill rate, last " + WEEK + " days", percent(fill[0], fill[1]), "%",
+                        fill[1] == 0 ? "No orders shipped" : fill[0] + " of " + fill[1] + (fill[1] == 1 ? " order" : " orders")
+                                + " shipped complete", Tone.NEUTRAL, "/outbound/orders"),
+                new Figure("short-picks-week", "Short picks, last " + WEEK + " days", shortPicks[0], "pick lines",
+                        shortPicks[0] == 0 ? "Nothing picked short" : shortPicks[1] + " EA missing",
+                        shortPicks[0] > 0 ? Tone.WARNING : Tone.GOOD, "/picking/tasks")),
                 List.of(new Chart("stages", "Open orders by stage", Kind.BARS, "orders", stages),
                         days("shipped", "Shipments sent", "shipments", s, """
                                 SELECT shipped_at AS at, 1 AS amount FROM shipments
                                 WHERE facility_id = :f AND status = 'SHIPPED' AND shipped_at >= :from"""),
                         onTimeChart(onTime, s)),
                 List.of(new Attention("late-orders", "Late orders", "No orders are late.", lateOrders),
-                        new Attention("short-orders", "Short of stock", "Every open order has its stock.", short_)));
+                        new Attention("short-orders", "Short of stock", "Every open order has its stock.", short_),
+                        new Attention("most-short", "Most picked short, last " + WEEK + " days", "Nothing was picked short.", mostShort)));
+    }
+
+    /**
+     * Orders that finished shipping in the last {@link #WEEK} days, and how many of those shipped every line in full:
+     * {complete, shipped}. An order counts on the day its last shipment left, once it has shipped everything. A line closed
+     * short on purpose shipped less than was ordered, so its order is not complete, even if nothing of it shipped at all.
+     */
+    private long[] fillRate(Scope s) {
+        LocalDate first = s.today().minusDays(WEEK - 1L);
+        long[] fill = new long[2];
+        db.query("""
+                SELECT (SELECT MAX(sh.shipped_at) FROM shipments sh WHERE sh.order_id = o.id AND sh.status = 'SHIPPED') AS last_shipped,
+                       CASE WHEN EXISTS (SELECT 1 FROM order_lines l WHERE l.order_id = o.id AND l.shipped_quantity < l.ordered_quantity)
+                            THEN 0 ELSE 1 END AS complete
+                FROM outbound_orders o
+                WHERE o.facility_id = :f AND o.status = 'SHIPPED'
+                  AND EXISTS (SELECT 1 FROM shipments sh WHERE sh.order_id = o.id AND sh.status = 'SHIPPED' AND sh.shipped_at >= :from)""",
+                params(s).addValue("from", start(first)), rs -> {
+                    LocalDate left = LocalDate.ofInstant(rs.getObject("last_shipped", OffsetDateTime.class).toInstant(), zone);
+                    if (left.isBefore(first) || left.isAfter(s.today())) {
+                        return;
+                    }
+                    fill[1]++;
+                    fill[0] += rs.getInt("complete");
+                });
+        return fill;
     }
 
     /** How many days the 7-day on-time figure covers, today included. */
