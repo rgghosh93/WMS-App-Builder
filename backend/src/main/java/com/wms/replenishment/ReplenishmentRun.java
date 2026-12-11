@@ -13,6 +13,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import com.wms.common.ActiveStatus;
+import com.wms.common.Automation;
 import com.wms.facility.Facility;
 import com.wms.facility.FacilityRepository;
 import com.wms.facility.Site;
@@ -95,6 +96,9 @@ public class ReplenishmentRun {
         @Scheduled(fixedDelayString = "${wms.replenishment.interval-seconds:60}", initialDelayString = "${wms.replenishment.interval-seconds:60}",
                 timeUnit = TimeUnit.SECONDS)
         void often() {
+            if (Automation.paused()) {
+                return;
+            }
             for (Facility facility : facilities.findByStatusOrderByCodeAsc(ActiveStatus.ACTIVE)) {
                 Result result = Site.in(facility.getId(), run::all);
                 if (result.quantity() > 0) {

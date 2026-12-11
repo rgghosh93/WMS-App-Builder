@@ -50,6 +50,22 @@ Local dev uses an embedded H2 database in PostgreSQL mode, saved under `backend/
 On first start with an empty database, 144 demo storage locations, 4 pack stations, 3 dock doors and 2 receiving areas are loaded, with put-away zones and rules
 (`wms.demo-data.enabled=true`). Delete `backend/data/` to start fresh.
 
+The demo warehouse also gets months of history (`wms.demo-data.history-days`, 120 by default): a crew of
+named people receiving, putting away, replenishing, picking, packing, loading, counting and adjusting stock day by day,
+weekdays 06:00 to 18:00 and Saturday mornings, with busier Mondays and a holiday peak, and today's work under way in
+every area. It is made through the WMS's own services and then moved back in time, so dashboards, the stock history,
+order and ASN timelines and the task lists all have something to show. It is made only on a fresh database and takes
+a few minutes the first time the backend starts; set `wms.demo-data.history-days=0` to leave it out. Demo data is
+never loaded with the `postgres` profile, nor with `cloud` unless `WMS_DEMO_DATA` turns it on; the history only
+when `WMS_DEMO_HISTORY_DAYS` asks for it as well.
+
+To reload the demo warehouse and its history, stop the backend, move or delete `backend/data/` (which also removes
+any users and data you made yourself), and start it again. To try it without touching that folder:
+
+```bash
+cd backend && ./mvnw spring-boot:run -Dspring-boot.run.arguments="--spring.datasource.url=jdbc:h2:file:./data-demo/wms;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH"
+```
+
 To run against PostgreSQL instead, start the backend with the `postgres` profile and set
 `WMS_DB_URL`, `WMS_DB_USER`, `WMS_DB_PASSWORD`:
 

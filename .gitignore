@@ -15,6 +15,7 @@ Thumbs.db
 
 # Local dev database
 backend/data/
+backend/data-demo/
 
 # Built frontend packed into the backend (Docker build)
 backend/src/main/resources/static/
