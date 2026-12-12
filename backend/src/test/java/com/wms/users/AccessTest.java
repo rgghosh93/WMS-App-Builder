@@ -77,6 +77,10 @@ class AccessTest {
                 if (path.startsWith(com.wms.builder.PreviewLinkController.PATH)) {
                     continue;
                 }
+                // Other systems send orders and ASNs with the integration key, which IntegrationApiTest checks.
+                if (path.startsWith(com.wms.integration.IntegrationApi.PATH)) {
+                    continue;
+                }
                 Requires requires = AccessConfig.required(method);
                 boolean device = path.startsWith("/api/rf/");
                 boolean reading = info.getMethodsCondition().getMethods().equals(Set.of(RequestMethod.GET));

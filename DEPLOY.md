@@ -141,6 +141,7 @@ a month). Change `plan:` in `render.yaml` to resize. Check render.com/pricing fo
 | `WMS_BUILDER_GITHUB_TOKEN` | builder | A token that can read and write the repository's contents. Secret. |
 | `WMS_TIME_ZONE` | both | The warehouse's time zone, like `America/New_York`: when its days begin for the dashboards. Render's servers run on UTC, so set it. |
 | `WMS_MARKETPLACE_KEY` | builder | Generated. The marketplace reads this environment's change requests with it; at least 20 characters. Without one, nothing can be read. |
+| `WMS_INTEGRATION_KEY` | both | Generated. Other systems send orders and ASNs to `/api/integration` with it; at least 20 characters. Without one, that API is closed. |
 | `PORT` | both | Set by Render. |
 | `MARKETPLACE_DB_HOST`, `MARKETPLACE_DB_PORT`, `MARKETPLACE_DB_NAME`, `MARKETPLACE_DB_USER`, `MARKETPLACE_DB_PASSWORD` | marketplace | From its database. `MARKETPLACE_DB_URL` can be given instead of the parts. |
 | `MARKETPLACE_SETUP_KEY` | marketplace | Generated. Lets the first administrator be made from a browser; at least 20 characters. |

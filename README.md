@@ -89,6 +89,38 @@ cd backend && ./mvnw test -Dwms.test.postgres=true
 cd frontend && npm test
 ```
 
+## Sending orders and ASNs from other systems
+
+Another system (an ERP, a web shop, a vendor portal) can send the WMS outbound orders to ship and ASNs to receive, up to
+500 at a time. It sends the WMS's integration key (`wms.integration.key`, or `WMS_INTEGRATION_KEY` on Render, at least
+20 characters); without a key set the API answers 404.
+
+```bash
+curl -X POST https://<wms>/api/integration/orders \
+  -H "Authorization: Bearer $WMS_INTEGRATION_KEY" -H "Content-Type: application/json" \
+  -d '{"facility": "MAIN", "allocate": true, "orders": [
+        {"orderNumber": "SO-1001", "customerName": "Corner Cafe", "requestedShipDate": "2026-12-15", "priority": 5,
+         "shipTo": {"name": "Corner Cafe", "line1": "1 Main St", "city": "Atlanta", "state": "GA", "postalCode": "30301", "country": "US"},
+         "lines": [{"itemId": "SKU-10001", "quantity": 12}]}]}'
+
+curl -X POST https://<wms>/api/integration/asns \
+  -H "Authorization: Bearer $WMS_INTEGRATION_KEY" -H "Content-Type: application/json" \
+  -d '{"facility": "MAIN", "asns": [
+        {"asnNumber": "PO-5501", "vendorName": "Acme Supplies", "reference": "BOL-77", "expectedDate": "2026-12-14",
+         "lines": [{"itemId": "SKU-10001", "quantity": 480, "lotNumber": "L2401", "lpnId": "PLT-0001"}]}]}'
+```
+
+- Each order or ASN is taken on its own, so one with a problem doesn't hold back the rest. The answer has a result for
+  each, in the order sent: `CREATED`, `ALREADY_EXISTS` (one with that number is already here; nothing was changed), or
+  `REJECTED` with a `message` and the `problems` per field. Totals come first: `created`, `alreadyExisting`, `rejected`.
+- Every order and ASN needs its own number (`orderNumber`, `asnNumber`), so sending the same batch again after a
+  timeout is safe.
+- `facility` is the facility's code; it can be left out when there is only one. `owner` (per order or ASN) is whose
+  goods they are, the first owner if left out.
+- `allocate` says whether orders are allocated as they arrive, making pick tasks; left out, the WMS's own setting
+  decides. Orders held back can be batched later with `POST /api/orders/batch-allocate`.
+- The fields are the same as for orders and ASNs made on the desktop (`OrderRequest`, `AsnRequest`).
+
 ## Adding a page to the directory
 
 Add an entry to the right module in `backend/src/main/resources/catalog/pages.json`
