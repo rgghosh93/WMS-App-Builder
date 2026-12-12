@@ -176,6 +176,10 @@ public class ChangeRequest {
     @Column(name = "summary_problem", length = 500)
     private String summaryProblem;
 
+    /** The functional area of the WMS it is about, from its plan; see {@link FunctionalAreas}. None until it has one. */
+    @Column(name = "functional_area", length = 40)
+    private String functionalArea;
+
     protected ChangeRequest() {
         // for JPA
     }
@@ -226,6 +230,7 @@ public class ChangeRequest {
     public String getSummaryBy() { return summaryBy; }
     public Instant getSummaryAt() { return summaryAt; }
     public String getSummaryProblem() { return summaryProblem; }
+    public String getFunctionalArea() { return functionalArea; }
 
     /** The agent is still working out the plan; it can look at the WMS but not change it. */
     public boolean isPlanning() { return planApprovedAt == null; }

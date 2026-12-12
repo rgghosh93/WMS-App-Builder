@@ -48,7 +48,9 @@ public class AccessConfig implements WebMvcConfigurer {
                         // Previews reach the App Builder with their key, which is checked there; no one signs in.
                         com.wms.builder.PreviewLinkController.PATH, com.wms.builder.PreviewLinkController.PATH + "/**",
                         // The marketplace reads with its key, which is checked there; no one signs in.
-                        com.wms.builder.MarketplaceFeed.PATH + "/**");
+                        com.wms.builder.MarketplaceFeed.PATH + "/**",
+                        // Other systems send orders and ASNs with their key, which is checked there; no one signs in.
+                        com.wms.integration.IntegrationApi.PATH + "/**");
     }
 
     /** Browsers say when another site made them send a request; nothing is changed for those. */

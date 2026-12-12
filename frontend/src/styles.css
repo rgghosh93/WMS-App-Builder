@@ -3310,6 +3310,18 @@ a.carton__lpn {
   color: #9b2c2c;
 }
 
+/* ---------- App Builder: change requests by functional area ---------- */
+
+.builder__area:first-child .builder__list-heading {
+  margin-top: 0;
+}
+
+.builder__area-count {
+  margin-left: 4px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
 /* ---------- App Builder: closed change requests ---------- */
 
 .builder__list-heading {

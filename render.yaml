@@ -61,6 +61,10 @@ services:
       # Needed once, to create the first administrator. Read it in the service's Environment tab.
       - key: WMS_SETUP_KEY
         generateValue: true
+      # Other systems (an ERP, a web shop) send orders and ASNs to /api/integration with this key. Copy it from the
+      # Environment tab into whatever sends them.
+      - key: WMS_INTEGRATION_KEY
+        generateValue: true
 
   - type: web
     name: wms-builder
@@ -135,6 +139,10 @@ services:
       # The marketplace reads this environment's change requests with this key. Copy it from the Environment tab into
       # the marketplace when adding this environment there.
       - key: WMS_MARKETPLACE_KEY
+        generateValue: true
+      # Other systems (an ERP, a web shop) send orders and ASNs to /api/integration with this key. Copy it from the
+      # Environment tab into whatever sends them.
+      - key: WMS_INTEGRATION_KEY
         generateValue: true
 
   # Opens previews of App Builder changes. A preview runs inside wms-builder on a port people can't reach; this passes

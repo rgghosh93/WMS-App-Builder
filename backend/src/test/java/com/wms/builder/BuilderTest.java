@@ -410,15 +410,20 @@ class BuilderTest {
         assertThat(planned.at("/files").size()).isZero();
         assertThat(llm.requests).hasSize(2);
         assertThat(llm.requests.getFirst().system()).endsWith(BuilderAgent.PLANNING_NOW);
-        mvc.perform(get("/api/builder/changes")).andExpect(jsonPath("$[?(@.id == '" + id + "')].planning").value(true));
+        mvc.perform(get("/api/builder/changes")).andExpect(jsonPath("$[?(@.id == '" + id + "')].planning").value(true))
+                // A plan that names no functional area is put in the one its words point to: none here.
+                .andExpect(jsonPath("$[?(@.id == '" + id + "')].area").value("Other"));
 
         // Asked to change it, the agent proposes it again; only the latest plan can be approved.
         Map<String, Object> more = new java.util.HashMap<>(PLAN);
         more.put("summary", "Kinder words, and a goodbye.");
+        more.put("functional_area", "Packing");
         llm.uses(null, ScriptedLlm.call("p2", "propose_plan", more));
         mvc.perform(post("/api/builder/changes/" + id + "/messages").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"text\":\"Add a goodbye too\"}")).andExpect(status().isAccepted());
         assertThat(settled(id).at("/plan/latest").asString()).isEqualTo("p2");
+        // The area the latest plan chose is the one it is listed in.
+        mvc.perform(get("/api/builder/changes")).andExpect(jsonPath("$[?(@.id == '" + id + "')].area").value("Packing"));
         mvc.perform(post("/api/builder/changes/" + id + "/plan/approve").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"callId\":\"p1\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.detail").value("There is a newer plan. Read that one before approving it."));
