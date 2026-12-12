@@ -121,7 +121,27 @@ export interface ChangeSummary {
   updatedAt: string;
   /** No plan is approved yet: the agent plans, and builds nothing until one is. */
   planning: boolean;
+  /** The functional area of the WMS it is about, one of FUNCTIONAL_AREAS. */
+  area: string;
 }
+
+/** The functional areas change requests are listed by, in the order a warehouse works. */
+export const FUNCTIONAL_AREAS = [
+  'Receiving',
+  'Put-away',
+  'Inventory',
+  'Counting',
+  'Replenishment',
+  'Orders',
+  'Picking',
+  'Packing',
+  'Shipping',
+  'Master data',
+  'Handhelds',
+  'Dashboards and reports',
+  'Users and security',
+  'Other',
+];
 
 /** Where the change request's plan is. */
 export interface PlanStatus {

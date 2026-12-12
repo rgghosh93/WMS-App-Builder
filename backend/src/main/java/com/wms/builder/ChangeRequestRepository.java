@@ -95,6 +95,11 @@ interface ChangeRequestRepository extends JpaRepository<ChangeRequest, UUID> {
     int reopen(@Param("id") UUID id, @Param("status") ChangeRequest.Status status, @Param("now") Instant now);
 
     /** Starts writing the final summary, unless it is being written already. */
+    /** Not when it was last changed: this only says where it is listed. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update ChangeRequest c set c.functionalArea = :area where c.id = :id")
+    int setFunctionalArea(@Param("id") UUID id, @Param("area") String area);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update ChangeRequest c set c.summaryState = com.wms.builder.ChangeRequest.SummaryState.WRITING, c.summaryBy = :by, "
             + "c.summaryProblem = null where c.id = :id "

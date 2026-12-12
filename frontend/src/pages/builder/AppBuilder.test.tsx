@@ -15,6 +15,7 @@ const SUMMARY: ChangeSummary = {
   createdAt: '2026-11-23T10:00:00Z',
   updatedAt: '2026-11-23T10:05:00Z',
   planning: false,
+  area: 'Receiving',
 };
 
 function detail(working: boolean, extra: Partial<ChangeDetail> = {}): ChangeDetail {
@@ -76,6 +77,8 @@ const WRITTEN = {
 let sent: { method: string; path: string; body: Record<string, unknown> | null }[];
 let current: ChangeDetail;
 let seen: string[];
+/** More change requests in the list, besides the open one. */
+let others: ChangeSummary[];
 
 function show(path: string) {
   render(
@@ -91,6 +94,7 @@ function show(path: string) {
 beforeEach(() => {
   sent = [];
   seen = [];
+  others = [];
   current = detail(false);
   vi.stubGlobal(
     'fetch',
@@ -102,7 +106,7 @@ beforeEach(() => {
         seen.push(path);
         return new Response(null, { status: 204 });
       }
-      if (method === 'GET') return json(path === '/api/builder/changes' ? [{ ...SUMMARY, working: current.change.working, status: current.change.status }] : current);
+      if (method === 'GET') return json(path === '/api/builder/changes' ? [{ ...SUMMARY, working: current.change.working, status: current.change.status }, ...others] : current);
       sent.push({ method, path, body: init.body ? JSON.parse(String(init.body)) : null });
       if (path.endsWith('/messages')) {
         current = detail(true);
@@ -186,6 +190,28 @@ function planning(): ChangeDetail {
 }
 
 describe('App Builder', () => {
+  it('lists open change requests by the functional area they are about, in the order a warehouse works', async () => {
+    others = [
+      { ...SUMMARY, id: 'c2', number: 'CR-000002', title: 'Show the carrier on the pick list', area: 'Picking' },
+      { ...SUMMARY, id: 'c3', number: 'CR-000003', title: 'Print a label for each pallet received', area: 'Receiving' },
+      { ...SUMMARY, id: 'c4', number: 'CR-000004', title: 'Old idea', area: 'Shipping', status: 'DISCARDED' },
+    ];
+    show('/builder');
+
+    const receiving = await screen.findByRole('region', { name: 'Receiving' });
+    expect(within(receiving).getByRole('heading')).toHaveTextContent('Receiving 2');
+    expect(within(receiving).getAllByRole('link').map((l) => l.textContent)).toEqual([
+      expect.stringContaining('Ask for the temperature'),
+      expect.stringContaining('Print a label'),
+    ]);
+    const picking = screen.getByRole('region', { name: 'Picking' });
+    expect(within(picking).getByRole('link')).toHaveTextContent('Show the carrier on the pick list');
+    // Areas follow the warehouse's flow, and areas with nothing in them aren't shown.
+    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(['Receiving', 'Picking']);
+    // Closed ones stay together at the end.
+    expect(within(screen.getByRole('list', { name: 'Closed change requests' })).getByRole('link')).toHaveTextContent('Old idea');
+  });
+
   it('sends screenshots with what you say, chosen or pasted', async () => {
     const user = userEvent.setup({ applyAccept: false });
     show('/builder/c1');

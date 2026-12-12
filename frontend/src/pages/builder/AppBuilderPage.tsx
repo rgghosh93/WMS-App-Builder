@@ -24,6 +24,7 @@ import {
   type ChangeDetail,
   type Regression,
   type ChangeSummary,
+  FUNCTIONAL_AREAS,
   type Entry,
   type Picture,
   type Attachment,
@@ -126,7 +127,7 @@ export function AppBuilderPage() {
           {changes === null && !listError && <p className="muted">Loading…</p>}
           {changes?.length === 0 && <p className="muted">No change requests yet.</p>}
           {changes && changes.some((c) => c.status !== 'DISCARDED') && (
-            <ChangeList label="Open change requests" changes={changes.filter((c) => c.status !== 'DISCARDED')} openId={id} />
+            <ByArea changes={changes.filter((c) => c.status !== 'DISCARDED')} openId={id} />
           )}
           {changes && changes.some((c) => c.status === 'DISCARDED') && (
             <>
@@ -150,6 +151,26 @@ export function AppBuilderPage() {
         </section>
       </div>
     </div>
+  );
+}
+
+/** Open change requests under the functional area of the WMS each is about, in the order a warehouse works. */
+function ByArea({ changes, openId }: { changes: ChangeSummary[]; openId?: string }) {
+  const areas = [...FUNCTIONAL_AREAS, ...changes.map((c) => c.area).filter((a) => !FUNCTIONAL_AREAS.includes(a))];
+  return (
+    <>
+      {areas
+        .map((area) => [area, changes.filter((c) => (c.area || 'Other') === area)] as const)
+        .filter(([, inArea]) => inArea.length > 0)
+        .map(([area, inArea]) => (
+          <section key={area} className="builder__area" aria-label={area}>
+            <h2 className="builder__list-heading">
+              {area} <span className="builder__area-count">{inArea.length}</span>
+            </h2>
+            <ChangeList label={`${area} change requests`} changes={inArea} openId={openId} />
+          </section>
+        ))}
+    </>
   );
 }
 

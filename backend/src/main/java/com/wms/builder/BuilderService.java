@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -53,9 +54,12 @@ public class BuilderService {
     public record Status(boolean enabled, String model, boolean checks, boolean previews, String acceptBranch) {
     }
 
-    /** @param planning no plan is approved yet, so nothing is built */
+    /**
+     * @param planning no plan is approved yet, so nothing is built
+     * @param area     the functional area of the WMS it is about, one of {@link FunctionalAreas#AREAS}
+     */
     public record Summary(UUID id, String number, String title, ChangeRequest.Status status, boolean working,
-                          String requestedBy, Instant createdAt, Instant updatedAt, boolean planning) {
+                          String requestedBy, Instant createdAt, Instant updatedAt, boolean planning, String area) {
     }
 
     /**
@@ -699,6 +703,35 @@ public class BuilderService {
     @Transactional
     void finished(UUID id, String problem) {
         changes.stopWorking(id, problem == null ? null : problem.substring(0, Math.min(problem.length(), 1000)), Instant.now());
+        changes.findById(id).ifPresent(this::sortIntoArea);
+    }
+
+    /** Puts it in the functional area its latest plan is about; nothing changes until it has a plan. */
+    private void sortIntoArea(ChangeRequest change) {
+        Map<String, Object> plan = latestPlanInput(entries.findByChangeIdOrderBySeq(change.getId()));
+        if (plan != null) {
+            String area = FunctionalAreas.of(plan, change.getTitle());
+            if (!area.equals(change.getFunctionalArea())) {
+                changes.setFunctionalArea(change.getId(), area);
+            }
+        }
+    }
+
+    /** What the agent's latest plan says, if it has proposed one. */
+    private Map<String, Object> latestPlanInput(List<ChangeEntry> kept) {
+        Map<String, Object> latest = null;
+        for (ChangeEntry entry : kept) {
+            if (entry.getRole() != ChangeEntry.Role.AGENT) {
+                continue;
+            }
+            for (Llm.Block block : blocks(entry)) {
+                if (block instanceof Llm.ToolCall call && call.name().equals(BuilderTools.PLAN)
+                        && BuilderTools.Plan.problem(call.input()) == null) {
+                    latest = call.input();
+                }
+            }
+        }
+        return latest;
     }
 
     /** Marks it as busy for accepting, so the agent isn't started on it meanwhile. */
@@ -721,6 +754,8 @@ public class BuilderService {
         changes.stopAllWork("The server restarted while the agent was working. Send a message to let it carry on.", Instant.now());
         changes.stopAllTests(Instant.now());
         changes.stopAllSummaries("The server restarted while the summary was being written. Write it again.");
+        // Change requests planned before areas were chosen with the plan get theirs from what their plan says.
+        changes.findAll().stream().filter(c -> c.getFunctionalArea() == null).forEach(this::sortIntoArea);
     }
 
     /** Marks regression tests as running on {@code commit}; false if they are running already. */
@@ -843,7 +878,9 @@ public class BuilderService {
     }
 
     private static Summary summary(ChangeRequest c) {
+        // Until it has a plan, its title says what it is about.
+        String area = c.getFunctionalArea() != null ? c.getFunctionalArea() : FunctionalAreas.of(null, c.getTitle());
         return new Summary(c.getId(), c.getNumber(), c.getTitle(), c.getStatus(), c.isWorking(), c.getRequestedBy(), c.getCreatedAt(),
-                c.getUpdatedAt(), c.isPlanning());
+                c.getUpdatedAt(), c.isPlanning(), area);
     }
 }

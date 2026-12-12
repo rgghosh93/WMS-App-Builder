@@ -94,6 +94,9 @@ class BuilderTools {
                                         "source", text("Where it comes from in a document they attached, like \"Section "
                                                 + "3.2\" or a heading; leave it out if it doesn't come from one"))),
                                         List.of("requirement")),
+                        "functional_area", new java.util.TreeMap<>(Map.of("type", "string", "enum", FunctionalAreas.AREAS,
+                                "description", "The functional area of the WMS this change is mostly about, so change "
+                                        + "requests can be found by area. Other only if it fits none of them.")),
                         "changes", list("Where in the WMS people will find each change",
                                 object(Map.of("area", text("Where in the WMS, like \"Locations page\" or \"Handheld Move\""),
                                         "what", text("What will be different there"))), List.of("area", "what")),
@@ -102,7 +105,7 @@ class BuilderTools {
                         "out_of_scope", list("What this change won't do", text("One thing"), null),
                         "technical_notes", text("For developers only, and never shown to anyone else: how you will build it, "
                                 + "the parts of the code and the database it touches.")),
-                List.of("summary", "requirements", "changes")));
+                List.of("summary", "requirements", "functional_area", "changes")));
         tools.add(tool(REPORT, "Finish with a summary of what you built, for the person who asked: shown to them as a page "
                 + "in warehouse terms, never code. It ends your turn.",
                 Map.of("headline", text("One or two sentences: what people can now do, and whether it is ready"),
